@@ -9,10 +9,12 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -24,6 +26,10 @@ import ru.knigotor.core.TorrentRanges;
 final class EditionMetadata {
     static final String PROVIDER = "fantlab-collection";
     private static final String API = "https://api.fantlab.ru";
+    private static final int MAX_DETAIL_REQUESTS = 4;
+    private static final Pattern NUMBERED_SUBTITLE = Pattern.compile(
+            "(?iu)^(.+?)\\s+(?:том|volume|vol\\.?)\\s+([1-9][0-9]{0,2})\\s*[.:–—]\\s+(.+)$");
+    private static final Pattern SERIES_LABEL_SEPARATOR = Pattern.compile("[.:/|]+");
     private static final Pattern TYPE = Pattern.compile(
             "(?:^| )(?:сборник|антология|омнибус|собрание сочинений|collection|anthology|omnibus)(?: |$)");
     private static final Pattern ROLE = Pattern.compile("(?i)\\[/?(?:autor|person|work)(?:=[0-9]+)?\\]");
@@ -40,9 +46,13 @@ final class EditionMetadata {
         final String authors;
         final String language;
         final String isbn;
+        final String publisherSeries;
 
         Query(Inpx.Book book, String isbn) {
-            displayTitle = WorkIdentity.of("", book).title;
+            String catalogTitle = WorkIdentity.of("", book).title;
+            Matcher numbered = numberedSubtitle(book, catalogTitle);
+            displayTitle = numbered == null ? catalogTitle : numbered.group(3).trim();
+            publisherSeries = numbered == null ? "" : book.series;
             title = titleKey(displayTitle);
             authors = authorKey(book.author);
             language = BookLanguages.key(book.language);
@@ -55,19 +65,34 @@ final class EditionMetadata {
         }
 
         String coverKey() {
-            return isbn + "\n" + title + "\n" + authors + "\n" + language;
+            return isbn + "\n" + title + "\n" + authors + "\n" + language + "\n" + publisherSeries;
         }
 
         @Override public boolean equals(Object other) {
             if (!(other instanceof Query)) return false;
             Query that = (Query) other;
             return isbn.equals(that.isbn) && title.equals(that.title)
-                    && authors.equals(that.authors) && language.equals(that.language);
+                    && authors.equals(that.authors) && language.equals(that.language)
+                    && publisherSeries.equals(that.publisherSeries);
         }
 
         @Override public int hashCode() {
-            return Objects.hash(isbn, title, authors, language);
+            return Objects.hash(isbn, title, authors, language, publisherSeries);
         }
+    }
+
+    static boolean hasNumberedPublisherEdition(Inpx.Book book) {
+        return numberedSubtitle(book, book.title) != null;
+    }
+
+    private static Matcher numberedSubtitle(Inpx.Book book, String title) {
+        if (book.seriesPosition == null || book.series.trim().isEmpty()) return null;
+        Matcher match = NUMBERED_SUBTITLE.matcher(title);
+        // A catalog may prepend the story arc and its own volume number to a publisher
+        // volume. A normal numbered novel's title is not rewritten just for having "Vol. N".
+        if (!match.matches() || book.seriesPosition.compareTo(new java.math.BigDecimal(match.group(2))) == 0
+                || titleKey(match.group(1)).equals(titleKey(book.series))) return null;
+        return match;
     }
 
     static final class Edition {
@@ -116,50 +141,102 @@ final class EditionMetadata {
     static Edition lookup(Query query, BookAnnotationProvider.Request request) throws IOException {
         TorrentRanges.checkInterrupted();
         if (!query.usable()) return null;
-        String input = query.isbn.isEmpty()
-                ? query.displayTitle + " " + query.authors : query.isbn;
+        String searchAuthors = query.publisherSeries.isEmpty() ? query.authors
+                : String.join(" ", withoutInitials(query.authors));
+        String input = query.isbn.isEmpty() ? query.displayTitle + " " + searchAuthors : query.isbn;
         JSONObject envelope = search(input, request);
         if (envelope == null) return null;
         if (total(envelope) == 0 && query.isbn.startsWith("978")) {
             // Some older books are indexed under the original ten-digit identifier only.
             envelope = search(isbn10(query.isbn), request);
             if (envelope == null) return null;
+        } else if (total(envelope) == 0 && !query.publisherSeries.isEmpty() && query.isbn.isEmpty()) {
+            envelope = search(query.displayTitle, request);
+            if (envelope == null) return null;
         }
         JSONArray candidates = envelope.optJSONArray("matches");
         // An incomplete search cannot prove uniqueness.
         int total = total(envelope);
         if (candidates == null || candidates.length() > 25 || total != candidates.length()) return null;
-        long selected = 0;
+        Set<Long> plausible = new LinkedHashSet<>();
         for (int i = 0; i < candidates.length(); i++) {
             JSONObject item = candidates.optJSONObject(i);
             if (item == null || !query.title.equals(titleKey(item.optString("name")))) continue;
-            if (query.isbn.isEmpty() && !query.authors.equals(authorKey(item.optString("autors")))) continue;
+            if (query.isbn.isEmpty() && !sameAuthors(query, authorKey(item.optString("autors")))) continue;
             long id = item.optLong("edition_id");
-            if (id <= 0 || id > 99999999999L) continue;
-            if (selected != 0 && selected != id) return null;
-            selected = id;
+            if (id <= 0 || id > 99999999999L) return null;
+            plausible.add(id);
+            if (plausible.size() > MAX_DETAIL_REQUESTS) return null;
         }
-        if (selected == 0) return null;
-        Object detail = request.get(API + "/edition/" + selected + "?content=1");
-        if (!(detail instanceof JSONObject)) return null;
-        JSONObject record = (JSONObject) detail;
-        if (record.optLong("edition_id") != selected
-                || !query.title.equals(titleKey(record.optString("edition_name")))) return null;
-        String language = BookLanguages.key(record.optString("lang_code"));
-        if (!query.language.isEmpty() && !query.language.equals(language)) return null;
-        if (!isCollection(record.optString("edition_type")) && !collectionTypes(record.optJSONArray("edition_type_plus"))) {
-            return null;
+        Edition selected = null;
+        for (long id : plausible) {
+            TorrentRanges.checkInterrupted();
+            Object detail = request.get(API + "/edition/" + id + "?content=1");
+            if (!(detail instanceof JSONObject)) return null;
+            JSONObject record = (JSONObject) detail;
+            if (record.optLong("edition_id") != id
+                    || !query.title.equals(titleKey(record.optString("edition_name")))) return null;
+            String language = BookLanguages.key(record.optString("lang_code"));
+            if (!query.language.isEmpty()) {
+                if (language.isEmpty()) return null;
+                if (!query.language.equals(language)) continue;
+            }
+            if (!isCollection(record.optString("edition_type")) && !collectionTypes(record.optJSONArray("edition_type_plus"))) {
+                if (record.optString("edition_type").isEmpty()) return null;
+                continue;
+            }
+            if (!query.isbn.isEmpty()) {
+                if (!hasIsbn(record.optJSONArray("isbns"), query.isbn)) continue;
+            } else {
+                JSONObject creators = record.optJSONObject("creators");
+                String names = creators == null ? "" : creatorKey(creators.optJSONArray("authors"));
+                if (names.isEmpty()) return null;
+                if (!sameAuthors(query, names)) continue;
+                if (!query.publisherSeries.isEmpty()) {
+                    JSONArray series = record.optJSONArray("series");
+                    if (series == null) return null;
+                    if (!hasSeries(series, query.publisherSeries)) continue;
+                }
+            }
+            if (selected != null) return null;
+            String description = BookAnnotationProvider.cleanText(record.optString("description", ""));
+            if (description.isEmpty()) description = contents(record.optJSONArray("content"));
+            selected = new Edition(id, record.optLong("edition_work_id", 0), record.optString("image", ""),
+                    description, editionWorks(record.optJSONArray("content")));
         }
-        if (!query.isbn.isEmpty()) {
-            if (!hasIsbn(record.optJSONArray("isbns"), query.isbn)) return null;
-        } else {
-            JSONObject creators = record.optJSONObject("creators");
-            if (creators == null || !query.authors.equals(creatorKey(creators.optJSONArray("authors")))) return null;
+        return selected;
+    }
+
+    private static boolean hasSeries(JSONArray series, String catalogLabel) {
+        String full = CatalogDb.normalize(catalogLabel);
+        String[] parts = SERIES_LABEL_SEPARATOR.split(catalogLabel);
+        String tail = parts.length == 0 ? "" : CatalogDb.normalize(parts[parts.length - 1]);
+        for (int i = 0; i < series.length(); i++) {
+            JSONObject row = series.optJSONObject(i);
+            if (row == null) continue;
+            String name = CatalogDb.normalize(row.optString("name"));
+            if (!name.isEmpty() && (name.equals(full) || name.length() >= 5 && name.equals(tail))) return true;
         }
-        String description = BookAnnotationProvider.cleanText(record.optString("description", ""));
-        if (description.isEmpty()) description = contents(record.optJSONArray("content"));
-        return new Edition(selected, record.optLong("edition_work_id", 0), record.optString("image", ""),
-                description, editionWorks(record.optJSONArray("content")));
+        return false;
+    }
+
+    private static boolean sameAuthors(Query query, String candidate) {
+        if (query.authors.equals(candidate)) return true;
+        if (query.publisherSeries.isEmpty()) return false;
+        List<String> expected = withoutInitials(query.authors);
+        if (expected.size() < 2 || !expected.equals(withoutInitials(candidate))) return false;
+        List<String> a = new ArrayList<>(Arrays.asList(query.authors.split(" ")));
+        List<String> b = new ArrayList<>(Arrays.asList(candidate.split(" ")));
+        // Permit an omitted initial, never conflicting initials or a changed full name.
+        List<String> extra = new ArrayList<>(a.size() >= b.size() ? a : b);
+        for (String part : a.size() >= b.size() ? b : a) if (!extra.remove(part)) return false;
+        return extra.size() == 1 && extra.get(0).length() == 1;
+    }
+
+    private static List<String> withoutInitials(String authors) {
+        List<String> result = new ArrayList<>();
+        for (String token : authors.split(" ")) if (token.length() > 1) result.add(token);
+        return result;
     }
 
     private static JSONObject search(String input, BookAnnotationProvider.Request request) throws IOException {
@@ -229,8 +306,8 @@ final class EditionMetadata {
             if (item == null || !isCollection(item.optString("name_show_im"))
                     || !(names.title.equals(titleKey(item.optString("rusname")))
                     || names.title.equals(titleKey(item.optString("name"))))
-                    || !(names.authors.equals(authorKey(item.optString("all_autor_rusname")))
-                    || names.authors.equals(authorKey(item.optString("all_autor_name"))))) continue;
+                    || !(sameAuthors(names, authorKey(item.optString("all_autor_rusname")))
+                    || sameAuthors(names, authorKey(item.optString("all_autor_name"))))) continue;
             long id = item.optLong("work_id");
             if (id <= 0 || id > 99999999999L) continue;
             if (match != 0 && match != id) return 0;

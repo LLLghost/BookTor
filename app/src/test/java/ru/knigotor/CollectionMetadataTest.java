@@ -55,7 +55,9 @@ public final class CollectionMetadataTest {
             BookMetadataHints.CoverIdentity art = BookMetadataHints.cover(bundled.book, "", bundled.collection);
             assertEquals(253933, art.fantlabEdition);
             assertNotEquals(key(standalone.book, "", null), key(bundled.book, "", bundled.collection));
-            assertEquals(key(bundled.book, FIRST_ISBN, null), key(bundled.book, "", bundled.collection));
+            assertEquals(key(bundled.book, FIRST_ISBN, null), key(bundled.book, FIRST_ISBN, bundled.collection));
+            // The pinned artwork is the same, but fallback queries can produce different cache misses.
+            assertNotEquals(key(bundled.book, FIRST_ISBN, null), key(bundled.book, "", bundled.collection));
 
             CollectionMetadata metadata = CollectionMetadata.forEdition(bundled.collection);
             CatalogDb.Rating rating = BookRatings.collectionRating(bundle, metadata, metadata.parse(

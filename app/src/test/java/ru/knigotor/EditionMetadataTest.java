@@ -86,9 +86,23 @@ public final class EditionMetadataTest {
         JSONObject ambiguous = search(643, TITLE, "Айзек Азимов");
         ambiguous.getJSONArray("matches").put(candidate(777, TITLE, "Айзек Азимов"));
         ambiguous.put("total_found", 2);
+        assertEquals(643, EditionMetadata.lookup(query, path -> {
+            if (path.contains("search-editions")) return ambiguous;
+            if (path.contains("/643?")) return edition(643, TITLE, "сборник", "", 0);
+            JSONObject translated = edition(777, TITLE, "сборник", "", 0);
+            try { return translated.put("lang_code", "en"); }
+            catch (org.json.JSONException impossible) { throw new AssertionError(impossible); }
+        }).id);
+        assertEquals(643, EditionMetadata.lookup(query, path -> {
+            if (path.contains("search-editions")) return ambiguous;
+            if (path.contains("/643?")) return edition(643, TITLE, "сборник", "", 0);
+            return edition(777, TITLE, "авторская книга", "", 0);
+        }).id);
+        assertNull(EditionMetadata.lookup(query, path -> path.contains("search-editions") ? ambiguous
+                : edition(path.contains("/643?") ? 643 : 777, TITLE, "сборник", "", 0)));
         assertNull(EditionMetadata.lookup(query, path -> {
-            assertTrue(path.contains("search-editions"));
-            return ambiguous;
+            if (path.contains("search-editions")) return ambiguous;
+            return path.contains("/643?") ? edition(643, TITLE, "сборник", "", 0) : null;
         }));
         EditionMetadata.Query exact = new EditionMetadata.Query(anthology, ISBN);
         assertNull(EditionMetadata.lookup(exact, path -> path.contains("search-editions")
@@ -96,6 +110,35 @@ public final class EditionMetadataTest {
         JSONObject wrongLanguage = edition(643, TITLE, "сборник", ISBN, 0).put("lang_code", "en");
         assertNull(EditionMetadata.lookup(exact, path -> path.contains("search-editions")
                 ? search(643, TITLE, "Айзек Азимов") : wrongLanguage));
+    }
+
+    @Test public void catalogVolumeSubtitleNeedsVerifiedPublisherSeriesWithoutIsbn() throws Exception {
+        Inpx.Book volume = new Inpx.Book("Побережье Том 2. Прозрение", "Гуин Ле Урсула К.",
+                "Легенды фантастики. Вся Ле Гуин", "sf", "ru", "fixture.zip", "volume.fb2", 100, "12", null);
+        Inpx.Book ordinary = new Inpx.Book("Побережье Том 2. Прозрение", "Гуин Ле Урсула К.",
+                "Побережье", "sf", "ru", "fixture.zip", "ordinary.fb2", 100, "2", null);
+        assertTrue(WorkIdentity.of("", volume).collection);
+        assertFalse(WorkIdentity.of("", ordinary).collection);
+        assertEquals("collection", BookRatings.blockedReason(volume, ""));
+        EditionMetadata.Query query = new EditionMetadata.Query(volume, "");
+        assertEquals("Прозрение", query.displayTitle);
+        JSONObject envelope = search(643, "Прозрение", "Урсула Ле Гуин");
+        envelope.getJSONArray("matches").put(candidate(777, "Прозрение", "Урсула Ле Гуин"));
+        envelope.put("total_found", 2);
+        JSONObject correct = edition(643, "Прозрение", "авторский сборник", ISBN, 0)
+                .put("series", new JSONArray().put(new JSONObject().put("name", "Вся Ле Гуин")));
+        JSONObject wrongSeries = edition(777, "Прозрение", "авторский сборник", OTHER, 0)
+                .put("series", new JSONArray().put(new JSONObject().put("name", "Иная серия")));
+        JSONArray people = new JSONArray().put(new JSONObject().put("type", "autor").put("name", "Урсула Ле Гуин"));
+        correct.getJSONObject("creators").put("authors", people);
+        wrongSeries.getJSONObject("creators").put("authors", people);
+        assertEquals(643, EditionMetadata.lookup(query, path -> path.contains("search-editions") ? envelope
+                : path.contains("/643?") ? correct : wrongSeries).id);
+        assertNull(EditionMetadata.lookup(query, path -> path.contains("search-editions") ? envelope
+                : path.contains("/643?") ? null : wrongSeries));
+        assertNull(EditionMetadata.rating(volume, EditionMetadata.lookup(query,
+                path -> path.contains("search-editions") ? envelope
+                        : path.contains("/643?") ? correct : wrongSeries), 1, path -> new JSONArray()).score);
     }
 
     @Test public void retriesEquivalentIsbnTenWhenOnlyOlderIdentifierIsIndexed() throws Exception {

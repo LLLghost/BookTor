@@ -17,7 +17,7 @@
     <string name="book_view_file_options">Варианты файла</string>
     <string name="book_a11y_download_change_edition">Язык скачивания: %1$s. Изменить издание.</string>
     <string name="book_a11y_download_change_language">Язык скачивания: %1$s. Изменить язык.</string>
-    <string name="book_already_on_shelf">Файл уже на полке</string>
+    <string name="book_already_on_shelf">Файл уже скачан</string>
     <string name="book_audio">Аудио</string>
     <string name="book_audio_book">Аудиокнига</string>
     <string name="book_author_books">Книги автора</string>

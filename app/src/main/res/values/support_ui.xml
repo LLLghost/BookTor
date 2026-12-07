@@ -1,26 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="shelf_all">All</string>
-    <string name="shelf_text">Text</string>
-    <string name="shelf_audio">Audio</string>
-    <string name="shelf_search">Search shelf</string>
-    <string name="shelf_search_clear">Clear shelf search</string>
-    <string name="shelf_more">Show more</string>
-    <string name="shelf_empty">Downloaded books will appear here</string>
-    <string name="shelf_no_results">No matches on the shelf</string>
-    <string name="shelf_no_audio">No downloaded audiobooks yet</string>
-    <string name="shelf_no_text">No downloaded text books yet</string>
-    <string name="shelf_empty_detail">Find a book in the catalog and download the format you want.</string>
-    <string name="shelf_find_book">Find a book</string>
-    <string name="shelf_book_actions">Book actions</string>
-    <string name="shelf_close">Close</string>
-    <string name="shelf_open">Open</string>
-    <string name="shelf_remove">Remove from shelf</string>
-    <string name="shelf_cancel">Cancel</string>
-    <string name="shelf_file">File</string>
-    <string name="shelf_a11y_open">Open “%1$s”, %2$s</string>
-    <string name="shelf_a11y_actions">Actions: %1$s</string>
-    <string name="shelf_tracks">%1$s · Tracks: %2$d</string>
     <string name="shelf_unnamed_book">Book</string>
     <string name="appearance_pine">Pine</string>
     <string name="appearance_lilac">Lilac</string>

@@ -1,26 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="shelf_all">Все</string>
-    <string name="shelf_text">Текст</string>
-    <string name="shelf_audio">Аудио</string>
-    <string name="shelf_search">Поиск по полке</string>
-    <string name="shelf_search_clear">Очистить поиск по полке</string>
-    <string name="shelf_more">Показать ещё</string>
-    <string name="shelf_empty">Здесь будут скачанные книги</string>
-    <string name="shelf_no_results">На полке ничего не найдено</string>
-    <string name="shelf_no_audio">Скачанных аудиокниг пока нет</string>
-    <string name="shelf_no_text">Скачанных текстовых книг пока нет</string>
-    <string name="shelf_empty_detail">Найди книгу в каталоге и скачай нужный формат.</string>
-    <string name="shelf_find_book">Найти книгу</string>
-    <string name="shelf_book_actions">Действия с книгой</string>
-    <string name="shelf_close">Закрыть</string>
-    <string name="shelf_open">Открыть</string>
-    <string name="shelf_remove">Убрать с полки</string>
-    <string name="shelf_cancel">Отмена</string>
-    <string name="shelf_file">Файл</string>
-    <string name="shelf_a11y_open">Открыть «%1$s», %2$s</string>
-    <string name="shelf_a11y_actions">Действия: %1$s</string>
-    <string name="shelf_tracks">%1$s · Дорожки: %2$d</string>
     <string name="shelf_unnamed_book">Книга</string>
     <string name="appearance_pine">Хвойная</string>
     <string name="appearance_lilac">Лиловая</string>

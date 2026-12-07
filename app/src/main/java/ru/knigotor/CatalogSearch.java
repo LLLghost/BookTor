@@ -105,7 +105,8 @@ public final class CatalogSearch {
     }
 
     private static String editionKey(WorkIdentity identity, SeriesOrder.CollectionEdition collection, String isbn) {
-        if (collection != null) return "confirmed-collection\0" + collection.key;
+        if (collection != null) return "confirmed-collection\0" + collection.key
+                + (isbn.isEmpty() ? "" : "\0" + isbn);
         return identity.collection && !isbn.isEmpty() ? identity.key + "\0" + isbn : identity.key;
     }
 
@@ -281,9 +282,13 @@ public final class CatalogSearch {
             List<RoutedBook> candidates = new ArrayList<>();
             candidates.add(new RoutedBook(anchor.source, anchor.book, edition));
             String originalLocation = location(anchor.source, anchor.book);
+            String originalIsbn = BookCovers.isbn(isbn.apply(anchor.sourceKey, anchor.book));
             if (sameEdition != null) {
                 for (RoutedBook row : sameEdition) {
-                    if (!originalLocation.equals(location(row.source, row.book))) candidates.add(row);
+                    if (originalLocation.equals(location(row.source, row.book))) continue;
+                    String candidateIsbn = BookCovers.isbn(isbn.apply(row.source.sourceKey, row.book));
+                    if (!originalIsbn.isEmpty() && !candidateIsbn.isEmpty() && !originalIsbn.equals(candidateIsbn)) continue;
+                    candidates.add(row);
                 }
             }
             return withRatings(candidates);

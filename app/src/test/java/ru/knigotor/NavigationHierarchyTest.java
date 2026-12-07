@@ -3,6 +3,7 @@ package ru.knigotor;
 import android.app.Activity;
 import android.app.Dialog;
 import android.os.Looper;
+import android.os.Bundle;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 
@@ -28,6 +29,7 @@ import ru.knigotor.core.OpdsClient;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
 
 @RunWith(RobolectricTestRunner.class)
@@ -102,13 +104,33 @@ public class NavigationHierarchyTest {
     }
 
     @Test
-    public void explicitTabSwitchDoesNotMakeThePreviouslySelectedTabItsParent() throws Exception {
+    public void onlyCatalogAndDiscoveryRemainAndBackFromDiscoveryReturnsToCatalog() throws Exception {
         try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
             MainActivity activity = controller.get();
-            ((LinearLayout) get(activity, "navigation")).getChildAt(1).performClick();
-            ((LinearLayout) get(activity, "navigation")).getChildAt(2).performClick();
+            LinearLayout navigation = (LinearLayout) get(activity, "navigation");
+            assertEquals(2, navigation.getChildCount());
+            assertEquals(UiLanguage.text(R.string.main_catalog), navigation.getChildAt(0).getContentDescription());
+            assertEquals(UiLanguage.text(R.string.main_discover), navigation.getChildAt(1).getContentDescription());
+            assertTrue(navigation.getChildAt(1).performClick());
+            assertEquals(1, get(activity, "tab"));
             activity.onBackPressed();
             assertEquals(0, get(activity, "tab"));
+        }
+    }
+
+    @Test
+    public void restoringTheOldShelfTabOpensTheCatalogWithoutClearingDownloadHistory() throws Exception {
+        Bundle saved = new Bundle();
+        saved.putInt("tab", 2);
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class)) {
+            android.app.Application context = RuntimeEnvironment.getApplication();
+            android.net.Uri uri = android.net.Uri.parse("content://synthetic.book/saved");
+            ShelfFiles.record(context, uri, "Saved.epub", "application/epub+zip");
+            controller.setup(saved);
+            MainActivity activity = controller.get();
+            assertEquals(0, get(activity, "tab"));
+            assertEquals(2, ((LinearLayout) get(activity, "navigation")).getChildCount());
+            assertTrue(ShelfFiles.items(activity).stream().anyMatch(item -> uri.equals(item.uri)));
         }
     }
 

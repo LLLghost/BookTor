@@ -295,9 +295,9 @@ final class BookCovers {
                 lookups.add(() -> {
                     EditionMetadata.Edition verified = EditionMetadata.lookup(query.identity.editionQuery);
                     if (verified == null) return null;
-                    byte[] image = fantlabImage(verified.cover);
-                    if (dimensions(image) != null || query.isbn.isEmpty()) return image;
-                    return openImage("isbn", query.isbn);
+                    if (query.isbn.isEmpty()) return fantlabImage(verified.cover);
+                    return firstImage(Arrays.asList(() -> fantlabImage(verified.cover),
+                            () -> openImage("isbn", query.isbn)));
                 });
             }
             return firstImage(lookups);
@@ -716,11 +716,11 @@ final class BookCovers {
         }
 
         String workKey() {
-            if (identity != null && identity.known()) return digest("verified-cover-v1\n" + identity.key);
             if (identity != null && identity.collection) {
-                return digest("collection-cover-v2\n" + identity.key
+                return digest("collection-cover-v3\n" + identity.key
                         + (identity.editionQuery == null ? "" : "\n" + identity.editionQuery.coverKey()));
             }
+            if (identity != null && identity.known()) return digest("verified-cover-v1\n" + identity.key);
             return titleKey.isEmpty() || authorKeys.isEmpty() ? null
                     : digest("book\n" + language + "\n" + titleKey + "\n" + String.join("\n", authorKeys));
         }

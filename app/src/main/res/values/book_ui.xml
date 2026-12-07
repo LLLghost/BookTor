@@ -17,7 +17,7 @@
     <string name="book_view_file_options">File options</string>
     <string name="book_a11y_download_change_edition">Download language: %1$s. Change edition.</string>
     <string name="book_a11y_download_change_language">Download language: %1$s. Change language.</string>
-    <string name="book_already_on_shelf">File is already on your shelf</string>
+    <string name="book_already_on_shelf">File already downloaded</string>
     <string name="book_audio">Audio</string>
     <string name="book_audio_book">Audiobook</string>
     <string name="book_author_books">Books by this author</string>

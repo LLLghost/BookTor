@@ -102,7 +102,6 @@ public final class MainActivity extends Activity {
     private static final int PICK_RATING_PACK = 106;
     private static final int TAB_CATALOG = 0;
     private static final int TAB_DISCOVER = 1;
-    private static final int TAB_SHELF = 2;
     private static final int PAGE_SETTINGS = 1;
     private static final int PAGE_SOURCES = 2;
     private static final int PAGE_SIZE = 60;
@@ -181,7 +180,6 @@ public final class MainActivity extends Activity {
     private BookCardDialog bookCard;
     private Dialog sourcePicker;
     private SourcesScreen sourcesScreen;
-    private ShelfScreen shelfScreen;
 
     private LinearLayout root;
     private LinearLayout mainHeader;
@@ -243,7 +241,6 @@ public final class MainActivity extends Activity {
         sourceRegistry = SourceRegistry.get(this);
         automaticIndex = AutomaticIndex.get(this);
         bookDetails = BookDetailsStore.get(this);
-        shelfScreen = new ShelfScreen(this, appearance, this::openFile, () -> goCatalog(null, 0, null, null, false));
         filterLanguage = preferences.getString("filter-language", "");
         filterGenre = preferences.getString("filter-genre", "");
         excludedGenres = new LinkedHashSet<>(preferences.getStringSet("filter-genre-excluded", Collections.emptySet()));
@@ -255,7 +252,7 @@ public final class MainActivity extends Activity {
             catalogQuery = state.getString("catalogQuery", "");
             ArrayList<Bundle> savedParents = state.getParcelableArrayList("catalogParents");
             if (savedParents != null) catalogParents.addAll(savedParents);
-            tab = state.getInt("tab", TAB_CATALOG);
+            tab = restoredTab(state.getInt("tab", TAB_CATALOG));
             auxiliaryPage = state.getInt("auxiliaryPage");
             sourcesBack = state.getInt("sourcesBack");
             discoveryMedia = state.getInt("discoveryMedia");
@@ -307,12 +304,6 @@ public final class MainActivity extends Activity {
     protected void onStop() {
         automaticIndex.activityStopped(this);
         super.onStop();
-    }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        if (auxiliaryPage == 0 && tab == TAB_SHELF && collectionPane != null) showShelf();
     }
 
     @Override
@@ -550,7 +541,6 @@ public final class MainActivity extends Activity {
         if (bookCard != null) bookCard.close();
         if (sourcePicker != null) sourcePicker.dismiss();
         cancelDiscoveryCovers();
-        shelfScreen.close();
         cancelAnnotationTask();
         if (running != null) running.cancel();
         automaticIndex.removeListener(indexingChanged);
@@ -786,6 +776,11 @@ public final class MainActivity extends Activity {
         emptyContent.setPadding(dp(24), dp(compact ? 0 : 15), dp(24), dp(compact ? 8 : 25));
     }
 
+    private static int restoredTab(int saved) {
+        // Older versions could hold a third tab (Shelf) in the Activity state.
+        return saved == TAB_DISCOVER ? TAB_DISCOVER : TAB_CATALOG;
+    }
+
     private void updateNavigationVisibility() {
         if (navigation != null) navigation.setVisibility(auxiliaryPage == 0 && !keyboardVisible
                 ? View.VISIBLE : View.GONE);
@@ -794,7 +789,6 @@ public final class MainActivity extends Activity {
     private void updateTab() {
         if (navigation == null) return;
         cancelDiscoveryCovers();
-        shelfScreen.close();
         boolean primary = auxiliaryPage == 0;
         if (!primary || tab != TAB_DISCOVER) discoveryInput = null;
         mainHeader.setVisibility(primary ? View.VISIBLE : View.GONE);
@@ -807,13 +801,13 @@ public final class MainActivity extends Activity {
             renderAuxiliary();
             return;
         }
-        topTitle.setText(tab == TAB_SHELF ? text(R.string.main_shelf) : tab == TAB_DISCOVER ? text(R.string.main_discover) : text(R.string.main_catalog));
+        topTitle.setText(tab == TAB_DISCOVER ? text(R.string.main_discover) : text(R.string.main_catalog));
         sourceLabel.setVisibility(tab == TAB_CATALOG ? View.VISIBLE : View.GONE);
         addSourceButton.setVisibility(tab == TAB_CATALOG ? View.VISIBLE : View.GONE);
         navigation.removeAllViews();
-        String[] titles = {text(R.string.main_catalog), text(R.string.main_discover), text(R.string.main_shelf)};
-        int[] icons = {R.drawable.ic_nav_catalog, R.drawable.ic_nav_explore, R.drawable.ic_nav_shelf};
-        for (int destination : new int[]{TAB_CATALOG, TAB_DISCOVER, TAB_SHELF}) {
+        String[] titles = {text(R.string.main_catalog), text(R.string.main_discover)};
+        int[] icons = {R.drawable.ic_nav_catalog, R.drawable.ic_nav_explore};
+        for (int destination : new int[]{TAB_CATALOG, TAB_DISCOVER}) {
             boolean selected = tab == destination;
             LinearLayout target = vertical();
             target.setGravity(Gravity.CENTER);
@@ -844,7 +838,6 @@ public final class MainActivity extends Activity {
             });
             navigation.addView(target, new LinearLayout.LayoutParams(0, -2, 1));
         }
-        if (tab == TAB_SHELF) showShelf();
         if (tab == TAB_DISCOVER) showDiscovery();
         if (tab == TAB_CATALOG && books.isEmpty()) loadPage();
     }
@@ -866,10 +859,6 @@ public final class MainActivity extends Activity {
         body.setPadding(dp(20), dp(4), dp(20), dp(22));
         collectionPane.addView(body);
         return body;
-    }
-
-    private void showShelf() {
-        shelfScreen.render(collectionBody());
     }
 
     private void showDiscovery() {
@@ -1834,7 +1823,7 @@ public final class MainActivity extends Activity {
             resetSearch(false);
             return;
         }
-        tab = parent.getInt("tab");
+        tab = restoredTab(parent.getInt("tab"));
         authorFilter = parent.getString("author", "");
         catalogQuery = parent.getString("catalogQuery", "");
         scopeId = parent.getString("scope");
@@ -1855,10 +1844,6 @@ public final class MainActivity extends Activity {
             restoreDiscoveryScroll = parent.getInt("scroll");
         }
         updateTab();
-        if (tab == TAB_SHELF) {
-            int scroll = parent.getInt("scroll");
-            collectionPane.post(() -> collectionPane.scrollTo(0, scroll));
-        }
     }
 
     private void restoreDiscoveryScroll() {
@@ -2509,11 +2494,33 @@ public final class MainActivity extends Activity {
         for (ShelfFiles.Item item : shelf) {
             if (!language.equals(BookLanguages.key(item.language))
                     || !identities.contains(CatalogDb.normalize(item.coverTitle) + '\0' + authorKey(item.author))) continue;
-            if (!item.audio()) return () -> shelfScreen.openSaved(item);
+            if (!item.audio()) return () -> openSavedFile(item);
             if (audio == null) audio = item;
         }
         ShelfFiles.Item savedAudio = audio;
-        return savedAudio == null ? null : () -> shelfScreen.openSaved(savedAudio);
+        return savedAudio == null ? null : () -> openSavedFile(savedAudio);
+    }
+
+    private void openSavedFile(ShelfFiles.Item item) {
+        if (!item.group.isEmpty()) {
+            List<ShelfFiles.Item> tracks = new ArrayList<>();
+            for (ShelfFiles.Item candidate : ShelfFiles.items(this)) {
+                if (item.group.equals(candidate.group)) tracks.add(candidate);
+            }
+            if (tracks.size() > 1) {
+                tracks.sort(java.util.Comparator.comparingInt(track -> track.track));
+                String[] names = new String[tracks.size()];
+                for (int i = 0; i < names.length; i++) names[i] = tracks.get(i).displayName();
+                new AlertDialog.Builder(this).setTitle(item.groupTitle.isEmpty() ? item.displayName() : item.groupTitle)
+                        .setItems(names, (dialog, index) -> {
+                            ShelfFiles.Item track = tracks.get(index);
+                            openFile(track.uri, track.mime);
+                        })
+                        .setNegativeButton(text(R.string.main_close), null).show();
+                return;
+            }
+        }
+        openFile(item.uri, item.mime);
     }
 
     private static String authorKey(String name) {

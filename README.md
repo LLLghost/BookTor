@@ -8,7 +8,7 @@ Booktor is an Android app for browsing book catalogs and downloading individual 
 
 1. Install the APK from [GitHub Releases](https://github.com/LLLghost/KnigoTorrent/releases) or [build it from source](#build-from-source). New builds use beta version numbers. If the current beta is not listed yet, build it from source.
 2. Open **Catalog (Каталог)**, tap **Add a source (Добавить источник)** or **+**, and select a ZIP file, torrent file, magnet link, or OPDS catalog.
-3. Find a book and open its details. Choose **Download book**, **Choose an edition**, or **Download collection**, then select the language, edition, or format as prompted. Downloaded books appear on the **Shelf (Полка)**.
+3. Find a book and open its details. Choose **Download book**, **Choose an edition**, or **Download collection**, then select the language, edition, or format as prompted. After saving, tap **Open** or find the file in Android’s Downloads (or the folder you selected).
 
 Booktor is in beta. **0.1.0-beta.1** is newer than **2.4.2** on Android: the internal build number increased from 20 to 21. An in-place update still requires the same application ID and signing key. See [update compatibility (Russian)](RELEASING.md#совместимость-с-предыдущими-apk).
 
