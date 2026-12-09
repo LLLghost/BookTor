@@ -26,14 +26,18 @@ android {
         ndk { abiFilters.addAll(requestedApkAbi == null ? supportedApkAbis : [requestedApkAbi]) }
     }
 
-    flavorDimensions 'edition'
-    productFlavors {
-        openSource {
-            dimension 'edition'
-            setDefault(true)
+    signingConfigs {
+        debugConfig {
+            storeFile file("${rootDir}/debug.keystore")
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
         }
-        rar {
-            dimension 'edition'
+    }
+
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.debugConfig
         }
     }
 
@@ -52,7 +56,7 @@ dependencies {
     implementation "com.frostwire:jlibtorrent:${jlibtorrentVersion}"
     implementation "com.frostwire:jlibtorrent-android-arm64:${jlibtorrentVersion}"
     implementation "com.frostwire:jlibtorrent-android-x86_64:${jlibtorrentVersion}"
-    rarImplementation 'com.github.junrar:junrar:7.6.0'
+    implementation 'com.github.junrar:junrar:7.6.0'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.robolectric:robolectric:4.14.1'
 }
