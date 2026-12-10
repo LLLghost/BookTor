@@ -70,7 +70,8 @@ final class WorkIdentity {
         }
         if (title.isEmpty()) title = book.title;
         String titleKey = CatalogDb.normalize(title);
-        if (!collection) collection = hasMultipleVolumes(titleKey) || hasCollectionPrefix(title);
+        if (!collection) collection = hasMultipleVolumes(titleKey) || hasCollectionPrefix(title)
+                || EditionMetadata.hasNumberedPublisherEdition(book);
         List<String> names = book.authors.isEmpty() ? Inpx.authorsFromLabel(book.author) : book.authors;
         String authors = canonicalAuthors(names);
         boolean identified = !titleKey.isEmpty() && !authors.isEmpty();

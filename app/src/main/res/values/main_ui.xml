@@ -12,7 +12,6 @@
     <string name="main_format">Format</string>
     <string name="main_random_book">Random book</string>
     <string name="main_refresh_ratings_in_this_list">Refresh ratings in this list</string>
-    <string name="main_shelf">Shelf</string>
     <string name="main_discover">Discover</string>
     <string name="main_book_type">Book type</string>
     <string name="main_books_and_audiobooks">Books and audiobooks</string>
@@ -63,7 +62,7 @@
     <string name="main_paste_link">Paste link</string>
     <string name="main_opds_catalog">OPDS catalog</string>
     <string name="main_enter_address">Enter address</string>
-    <string name="main_load_on_discover_and_in_book_details">Load on Discover and in book details</string>
+    <string name="main_load_on_discover_and_in_book_details">Load in search, Discover, book details and series</string>
     <string name="main_use_cached_covers">Use cached covers</string>
     <string name="main_update_in_the_background">Update in the background</string>
     <string name="main_network">Network</string>
