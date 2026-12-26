@@ -116,6 +116,34 @@ public class OfflineCatalogPipelineTest {
         }
     }
 
+    @Test public void groupsKnownOmnibusAcrossPagesButKeepsStandalone() throws IOException {
+        String title = "Отказ всех систем";
+        String author = "Уэллс Марта";
+        Inpx.Book first = new Inpx.Book(title + " [сборник litres]", author, "Дневники КиллерБота",
+                "sf", "ru", "a.zip", "1.fb2", 100);
+        Inpx.Book second = new Inpx.Book(title + "[сборник][All Systems Red][Artificial Condition]",
+                author, "Fanzon. Наш выбор", "sf", "ru", "b.zip", "2.fb2", 200);
+        Inpx.Book standalone = new Inpx.Book(title, author, "", "sf", "ru", "a.zip", "3.fb2", 90);
+        Context context = RuntimeEnvironment.getApplication();
+        try (CatalogDb a = new CatalogDb(context, null); CatalogDb b = new CatalogDb(context, null)) {
+            a.replaceDirect("flib", Collections.singletonList(first));
+            b.replaceDirect("lib", Collections.singletonList(second));
+            List<CatalogSearch.Source> sources = Arrays.asList(new CatalogSearch.Source("flib", a),
+                    new CatalogSearch.Source("lib", b));
+            CatalogSearch.Query query = new CatalogSearch.Query("отказ всех систем", "", "", "", null,
+                    CatalogDb.ORDER_DEFAULT, 0);
+            CatalogSearch.Pages pages = new CatalogSearch.Pages(sources, query);
+            CatalogSearch.Hit hit = pages.next(1).get(0);
+            assertTrue(pages.next(1).isEmpty());
+            assertEquals(title, hit.workTitle);
+            assertTrue(hit.workIsCollection);
+            assertEquals(2, CatalogSearch.variants(sources, hit).size());
+            assertEquals(1, CatalogSearch.variants(Collections.singletonList(hit.source), hit).size());
+            a.replaceDirect("flib", Arrays.asList(first, standalone));
+            assertEquals(2, new CatalogSearch.Pages(sources, query).next(10).size());
+        }
+    }
+
     @Test public void rankedSearchAndScopedDownloads() throws IOException {
         UiLanguage.initialize(RuntimeEnvironment.getApplication());
         Context context = RuntimeEnvironment.getApplication();

@@ -72,6 +72,10 @@ public final class CatalogSearch {
         }
     }
 
+    private static String workKey(WorkIdentity identity, SeriesOrder.CollectionEdition collection) {
+        return collection == null ? identity.key : "confirmed-collection\0" + collection.key;
+    }
+
     public static final class Hit {
         public final Source source;
         public final String sourceId;
@@ -95,7 +99,7 @@ public final class CatalogSearch {
             this.book = book;
             this.rating = rating;
             this.collection = collection;
-            workKey = collection == null ? identity.key : "confirmed-collection\0" + collection.key;
+            workKey = workKey(identity, collection);
             workTitle = collection == null ? identity.title : collection.title;
             workIsCollection = collection != null || identity.collection;
         }
@@ -149,8 +153,11 @@ public final class CatalogSearch {
                 checkInterrupted();
                 cancellation.throwIfCanceled();
                 SourceRows current = ready.remove();
-                RoutedBook match = new RoutedBook(current.source, current.rows.remove().book);
-                if (shown.add(match.identity.key)) page.add(match);
+                Inpx.Book book = current.rows.remove().book;
+                // Use the same edition evidence as the card, including across page boundaries.
+                SeriesOrder.CollectionEdition edition = confirmCollection(current.source.sourceKey, book, isbn);
+                RoutedBook match = new RoutedBook(current.source, book, edition);
+                if (shown.add(workKey(match.identity, edition))) page.add(match);
                 if (current.ensureHead(query, cancellation)) ready.add(current);
             }
             return withRatings(page);
