@@ -1,0 +1,41 @@
+Fatal signal 6 (SIGABRT), code -1 (SI_QUEUE) in tid 2894 (knigotor-index-), pid 2774 (atings.deccheck)
+Cmdline: ru.knigotor.ratings.deccheck
+Abort message: 'Scudo ERROR: race on chunk header at address [address]'
+      #00 pc 0000000000061610  /apex/com.android.runtime/lib64/bionic/libc.so (abort+192)
+      #01 pc 0000000000048d05  /apex/com.android.runtime/lib64/bionic/libc.so (scudo::die()+5)
+      #02 pc 0000000000049528  /apex/com.android.runtime/lib64/bionic/libc.so (scudo::ScopedErrorReport::~ScopedErrorReport()+24)
+      #03 pc 0000000000049732  /apex/com.android.runtime/lib64/bionic/libc.so (scudo::reportHeaderRace(void*)+66)
+      #04 pc 0000000000050407  /apex/com.android.runtime/lib64/bionic/libc.so (scudo::Allocator<scudo::AndroidConfig, &(scudo_malloc_postinit)>::quarantineOrDeallocateChunk(scudo::Options, void*, scudo::Chunk::UnpackedHeader*, unsigned long)+599)
+      #05 pc 000000000004b0e9  /apex/com.android.runtime/lib64/bionic/libc.so (scudo::Allocator<scudo::AndroidConfig, &(scudo_malloc_postinit)>::deallocate(void*, scudo::Chunk::Origin, unsigned long, unsigned long)+233)
+      #06 pc 00000000008f7daf  jlibtorrent.so
+      #07 pc 000000000080dbdd  jlibtorrent.so
+      #08 pc 0000000000a2017b  jlibtorrent.so
+      #09 pc 0000000000805c86  jlibtorrent.so
+      #10 pc 00000000009701b5  jlibtorrent.so
+      #11 pc 0000000000805b9e  jlibtorrent.so
+      #12 pc 00000000007f6fe3  jlibtorrent.so
+      #13 pc 00000000005dcdcb  jlibtorrent.so
+      #14 pc 00000000005c02db  jlibtorrent.so
+      #15 pc 00000000005a85c7  jlibtorrent.so
+      #16 pc 00000000005a8529  jlibtorrent.so
+      #17 pc 00000000005a84c6  jlibtorrent.so
+      #18 pc 00000000005a6e08  jlibtorrent.so
+      #19 pc 00000000005a72fb  jlibtorrent.so
+      #20 pc 00000000004c35df  jlibtorrent.so
+      #27 pc 000000000012b610  [vm] (com.frostwire.jlibtorrent.swig.session.<init>+0)
+      #33 pc 00000000000f249c  [vm] (com.frostwire.jlibtorrent.SessionManager.start+0)
+      #39 pc 000000000001a41c  [vm] (ru.knigotor.core.TorrentReader.<init>+0)
+      #45 pc 000000000001a3cc  [vm] (ru.knigotor.core.TorrentReader.<init>+0)
+      #51 pc 0000000000019928  [vm] (ru.knigotor.core.TorrentRanges.openReader+0)
+      #57 pc 0000000000019ae8  [vm] (ru.knigotor.core.TorrentRanges.copy+0)
+      #63 pc 000000000005f42c  [vm] (ru.knigotor.TorrentLibrary$Member.copy+0)
+      #69 pc 0000000000021bd0  [vm] (ru.knigotor.AutomaticIndex.downloadIndex+0)
+      #75 pc 000000000002087c  [vm] (ru.knigotor.AutomaticIndex.tryIndices+0)
+      #81 pc 00000000000227bc  [vm] (ru.knigotor.AutomaticIndex.prepareOnline+0)
+      #87 pc 0000000000020244  [vm] (ru.knigotor.AutomaticIndex.lambda$drain$5$ru-knigotor-AutomaticIndex+0)
+      #93 pc 000000000001eaec  [vm] (ru.knigotor.AutomaticIndex$$ExternalSyntheticLambda1.run+0)
+      #99 pc 000000000001fc04  [vm] (ru.knigotor.AutomaticIndex.attempt+0)
+      #105 pc 0000000000022638  [vm] (ru.knigotor.AutomaticIndex.lambda$drain$6$ru-knigotor-AutomaticIndex+0)
+      #111 pc 000000000001ec84  [vm] (ru.knigotor.AutomaticIndex$$ExternalSyntheticLambda7.run+0)
+      #136 pc 00000000000cd06a  /apex/com.android.runtime/lib64/bionic/libc.so (__pthread_start(void*)+58)
+      #137 pc 0000000000062d88  /apex/com.android.runtime/lib64/bionic/libc.so (__start_thread+56)
