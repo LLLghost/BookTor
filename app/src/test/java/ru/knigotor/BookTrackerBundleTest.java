@@ -103,6 +103,44 @@ public class BookTrackerBundleTest {
         }
     }
 
+    @Test public void mixedBundleKeepsPayloadBeforeFullIndex() throws Exception {
+        String external = System.getenv("BOOKTOR_MAGNET_BUNDLE");
+        File bundle = external == null ? temporary.newFile("mixed.zip") : new File(external);
+        if (external == null) {
+            try (ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(bundle))) {
+                torrent(zip, "02_librusec_full/base", 500, BASE);
+                int id = 100;
+                for (String folder : new String[]{"01_flibusta_full", "02_librusec_full"}) {
+                    entry(zip, folder + "/01_updates.txt", String.format(Locale.ROOT,
+                            "magnet:?xt=urn:btih:%040x&dn=payload%nmagnet:?xt=urn:btih:%040x&dn=full.inpx%n",
+                            id++, id++));
+                }
+            }
+        }
+        SharedPreferences prefs = RuntimeEnvironment.getApplication()
+                .getSharedPreferences("mixed-bundle", Context.MODE_PRIVATE);
+        SourceRegistry registry = new SourceRegistry(prefs, new OpdsPasswordStore());
+        File folder = temporary.newFolder("mixed");
+        for (int pass = 0; pass < 2; pass++) {
+            List<TorrentCollectionImport.Source> found =
+                    TorrentCollectionImport.discover(bundle, bundle.getName(), folder);
+            assertEquals(external == null ? 5 : 16, found.size());
+            registry.addBundle(found, null);
+            assertEquals(2, registry.all().size());
+            int bases = 0;
+            for (SourceRegistry.Source source : registry.all()) {
+                bases += source.parts.size();
+                HashSet<String> tried = new HashSet<>();
+                String payload = AutomaticIndex.nextIndexMagnet(source, tried);
+                assertNotNull(payload);
+                assertFalse(AutomaticIndex.namedIndex(payload));
+                tried.add(payload);
+                assertTrue(AutomaticIndex.namedIndex(AutomaticIndex.nextIndexMagnet(source, tried)));
+            }
+            assertEquals(1, bases);
+        }
+    }
+
     private File syntheticBundle() throws IOException {
         File bundle = temporary.newFile("two-libraries.zip");
         try (ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(bundle))) {

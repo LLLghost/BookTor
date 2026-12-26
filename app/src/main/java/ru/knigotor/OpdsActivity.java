@@ -547,8 +547,9 @@ public final class OpdsActivity extends Activity {
         if (!acquisition.convert && Build.VERSION.SDK_INT >= 29) {
             Uri saved = publishDownload(name, acquisition.mime,
                     output -> download(acquisition.link, output, task, Long.MAX_VALUE));
-            recordShelf(saved, title, acquisition.mime);
-            return new Export(null, saved, name, title, acquisition.mime);
+            String actual = SavedNames.read(getContentResolver(), saved, name);
+            recordShelf(saved, actual, acquisition.mime);
+            return new Export(null, saved, actual, title, acquisition.mime);
         }
         File prepared = File.createTempFile(TEMP_PREFIX, "." + acquisition.format, getCacheDir());
         boolean keep = false;
@@ -568,8 +569,9 @@ public final class OpdsActivity extends Activity {
                         copy(input, output, Long.MAX_VALUE);
                     }
                 });
-                recordShelf(saved, title, acquisition.mime);
-                return new Export(null, saved, name, title, acquisition.mime);
+                String actual = SavedNames.read(getContentResolver(), saved, name);
+                recordShelf(saved, actual, acquisition.mime);
+                return new Export(null, saved, actual, title, acquisition.mime);
             }
             keep = true;
             return new Export(prepared, null, name, title, acquisition.mime);
@@ -646,6 +648,7 @@ public final class OpdsActivity extends Activity {
                 writer.write(output);
             }
             checkInterrupted();
+            SavedNames.adjustPending(getContentResolver(), uri, name);
             ContentValues ready = new ContentValues();
             ready.put(MediaStore.MediaColumns.IS_PENDING, 0);
             if (getContentResolver().update(uri, ready, null, null) != 1) {
@@ -729,8 +732,9 @@ public final class OpdsActivity extends Activity {
                 }
                 checkInterrupted();
                 saved = true;
-                if (persistReadGrant(uri, granted)) recordShelf(uri, export.title, export.mime);
-                return new Export(null, uri, export.name, export.title, export.mime);
+                String actual = SavedNames.read(getContentResolver(), uri, export.name);
+                if (persistReadGrant(uri, granted)) recordShelf(uri, actual, export.mime);
+                return new Export(null, uri, actual, export.title, export.mime);
             } finally {
                 if (saved) remove(export.file);
                 else discardUnfinishedExport(export.file, uri);

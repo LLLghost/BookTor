@@ -2138,10 +2138,12 @@ public final class MainActivity extends Activity {
 
     private void chooseDownload(CatalogSearch.Hit hit) {
         if (hit == null || running != null) return;
+        List<CatalogSearch.Source> connected = CatalogSearch.cardSources(allSearchSources(),
+                tab == TAB_CATALOG ? scopeId : null, hit);
+        if (connected.isEmpty()) return;
         dismissKeyboard();
         if (bookCard != null) bookCard.close();
         int request = ++cardRequest;
-        List<CatalogSearch.Source> connected = allSearchSources();
         workers.details.execute(() -> {
             if (request != cardRequest) return;
             try {
@@ -2171,7 +2173,7 @@ public final class MainActivity extends Activity {
                             (book, fetch, result) -> requestBookRating(key, book, fetch, result), this::showAuthor,
                             (book, format) -> download(seriesSource.sourceId, book, format), needsMetadata,
                             () -> chooseLibraryIndexForSource(seriesSource.sourceId));
-                    bookCard.setSeriesChoices((book, callback) -> loadSeriesChoices(seriesSource, book, callback));
+                    bookCard.setSeriesChoices((book, callback) -> loadSeriesChoices(connected, seriesSource, book, callback));
                     bookCard.show(anchorBook, options);
                 });
             } catch (RuntimeException error) {
@@ -2184,9 +2186,9 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void loadSeriesChoices(CatalogSearch.Source seriesSource, Inpx.Book book,
+    private void loadSeriesChoices(List<CatalogSearch.Source> connected, CatalogSearch.Source seriesSource,
+                                   Inpx.Book book,
                                    Consumer<BookCardDialog.WorkChoices> callback) {
-        List<CatalogSearch.Source> connected = allSearchSources();
         workers.details.execute(() -> {
             try {
                 List<CatalogSearch.Hit> variants = CatalogSearch.variants(connected, seriesSource, book, bookDetails::isbn);
@@ -2666,7 +2668,7 @@ public final class MainActivity extends Activity {
         List<String> names = new ArrayList<>();
         List<String> mimes = new ArrayList<>();
         for (TorrentLibrary.Member member : files) {
-            names.add(safeNativeName(member.name()));
+            names.add(SavedNames.read(getContentResolver(), saved.get(names.size()), safeNativeName(member.name())));
             mimes.add(BookMedia.mime(BookMedia.extension(member.path)));
         }
         ShelfFiles.recordGroup(this, saved, names, mimes, title, task.cover.title, task.cover.author, task.cover.language);
@@ -2695,8 +2697,9 @@ public final class MainActivity extends Activity {
             throws IOException {
         if (Build.VERSION.SDK_INT >= 29) {
             Uri uri = saveToDownloads(name, mime, folder, writer);
-            recordFile(uri, name, mime, task.cover);
-            task.success(text(R.string.main_saved) + name, () -> showBook(uri, mime));
+            String actual = SavedNames.read(getContentResolver(), uri, name);
+            recordFile(uri, actual, mime, task.cover);
+            task.success(text(R.string.main_saved) + actual, () -> showBook(uri, mime));
             return;
         }
         File ready = File.createTempFile("original-", ".part", getCacheDir());
@@ -2748,8 +2751,9 @@ public final class MainActivity extends Activity {
             String name = filename(title) + "." + format.extension;
             if (Build.VERSION.SDK_INT >= 29) {
                 Uri uri = saveToDownloads(name, format.mime, "", output -> copy(converted, output));
-                recordFile(uri, title, format.mime, task.cover);
-                task.success(text(R.string.main_saved_to_downloads) + name, () -> showBook(uri, format.mime));
+                String actual = SavedNames.read(getContentResolver(), uri, name);
+                recordFile(uri, actual, format.mime, task.cover);
+                task.success(text(R.string.main_saved_to_downloads) + actual, () -> showBook(uri, format.mime));
             } else {
                 retain = true;
                 task.success(text(R.string.main_book_ready_to_save), () -> pickDestination(converted, name, format, format.mime, task.cover));
@@ -2776,6 +2780,7 @@ public final class MainActivity extends Activity {
                 writer.write(output);
             }
             TorrentRanges.checkInterrupted();
+            SavedNames.adjustPending(getContentResolver(), uri, name);
             ContentValues finish = new ContentValues();
             finish.put(MediaStore.MediaColumns.IS_PENDING, 0);
             if (getContentResolver().update(uri, finish, null, null) != 1) {
@@ -2872,8 +2877,9 @@ public final class MainActivity extends Activity {
                     }
                 }
             }
-            if (shelf) recordFile(target, name, mime, cover);
-            task.success(text(R.string.main_saved) + name, () -> showBook(target, mime));
+            String actual = SavedNames.read(getContentResolver(), target, name);
+            if (shelf) recordFile(target, actual, mime, cover);
+            task.success(text(R.string.main_saved) + actual, () -> showBook(target, mime));
         });
     }
 
@@ -2907,11 +2913,7 @@ public final class MainActivity extends Activity {
     }
 
     private String documentName(Uri uri) {
-        try (android.database.Cursor row = getContentResolver().query(uri,
-                new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
-            if (row != null && row.moveToFirst() && !row.isNull(0)) return row.getString(0);
-        }
-        return "Книга";
+        return SavedNames.read(getContentResolver(), uri, "Книга");
     }
 
     private void copyDocument(Uri from, File to, long maximum) throws IOException {

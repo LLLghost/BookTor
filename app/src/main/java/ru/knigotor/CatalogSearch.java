@@ -246,6 +246,18 @@ public final class CatalogSearch {
     }
 
     /** Resolves alternatives independently of the discovery page and its media filters. */
+    static List<Source> cardSources(List<Source> connected, String scope, Hit anchor) {
+        if (scope == null) return connected;
+        if (scope.equals(anchor.sourceId)) {
+            for (Source source : connected) {
+                if (scope.equals(source.sourceId) && anchor.sourceKey.equals(source.sourceKey))
+                    return Collections.singletonList(source);
+            }
+        }
+        // The user changed the filter or replaced the catalog while results were on screen.
+        return Collections.emptyList();
+    }
+
     public static List<Hit> variants(List<Source> sources, Hit anchor) {
         return variants(sources, anchor, (key, book) -> null);
     }
@@ -489,7 +501,7 @@ public final class CatalogSearch {
                             .thenComparing(row -> row.seriesPosition, CatalogSearch::comparePosition)
                             .thenComparing(title).thenComparing(id);
                 }
-                return exact ? exactTitle.thenComparing(id) : id;
+                return exact ? Comparator.comparingInt((CatalogDb.RankedRow row) -> row.relevance).thenComparing(id) : id;
         }
     }
 

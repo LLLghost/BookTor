@@ -17,6 +17,8 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -93,11 +95,63 @@ public class OfflineCatalogPipelineTest {
             }
         }
         try (CatalogDb database = new CatalogDb(RuntimeEnvironment.getApplication(), null)) {
-            assertEquals(count, database.replaceCatalog("large", index));
+            long[] last = {0, 0};
+            assertEquals(count, database.replaceCatalog("large", index, Collections.emptyList(), (n, bytes, total) -> {
+                assertTrue(n >= last[0]);
+                if (total > 0) {
+                    assertTrue(bytes >= last[1] && bytes <= total);
+                    last[1] = bytes;
+                } else assertEquals(count, n);
+                last[0] = n;
+            }));
+            assertEquals(count, last[0]);
+            assertTrue(last[1] > 0);
+            org.junit.Assert.assertThrows(java.io.InterruptedIOException.class, () ->
+                    database.replaceCatalog("replacement", index, Collections.emptyList(), (n, bytes, total) -> {
+                        throw new java.io.InterruptedIOException();
+                    }));
             List<Inpx.Book> matches = database.search("large", "маяк", 10, 0);
             assertEquals(1, matches.size());
             assertEquals(count + ".fb2", matches.get(0).file);
         }
+    }
+
+    @Test public void rankedSearchAndScopedDownloads() throws IOException {
+        UiLanguage.initialize(RuntimeEnvironment.getApplication());
+        Context context = RuntimeEnvironment.getApplication();
+        UiLanguage.setPreference(context, "ru");
+        String title = "Капитанская дочка";
+        String author = "Александр Пушкин";
+        Inpx.Book exact = new Inpx.Book(title, author, "", "sf", "ru", "a.zip", "1.fb2", 123);
+        Inpx.Book other = new Inpx.Book(title, author, "", "sf", "en", "b.zip", "2.fb2", 200);
+        Inpx.Book volume = new Inpx.Book(title + " и другие", author, "", "sf", "ru", "b.zip", "3.fb2", 300);
+        try (CatalogDb first = new CatalogDb(context, null); CatalogDb second = new CatalogDb(context, null)) {
+            first.replaceDirect("flib", Arrays.asList(volume, other, exact));
+            second.replaceDirect("lib", Arrays.asList(volume, exact));
+            List<CatalogSearch.Source> sources = Arrays.asList(new CatalogSearch.Source("flib", first),
+                    new CatalogSearch.Source("lib", second));
+            for (String text : Arrays.asList("Пушкин " + title, title + " Пушкин")) {
+                assertEquals("1.fb2", first.search("flib", text, 1, 0).get(0).file);
+                CatalogSearch.Query query = new CatalogSearch.Query(text, "", "", "", null, CatalogDb.ORDER_DEFAULT, 0);
+                CatalogSearch.Hit hit = new CatalogSearch.Pages(sources, query).next(1).get(0);
+                assertEquals("1.fb2", hit.book.file);
+                List<CatalogSearch.Source> selected = CatalogSearch.cardSources(sources, hit.sourceId, hit);
+                assertEquals(1, selected.size());
+                for (CatalogSearch.Hit variant : CatalogSearch.variants(selected, hit))
+                    assertEquals(hit.sourceId, variant.sourceId);
+                assertTrue(CatalogSearch.cardSources(sources, "stale", hit).isEmpty());
+                assertEquals(2, CatalogSearch.cardSources(sources, null, hit).size());
+            }
+        }
+    }
+
+    @Test public void preservesSuffixAndShowsEstimatedReadProgress() {
+        UiLanguage.initialize(RuntimeEnvironment.getApplication());
+        assertEquals("Книга (12).fb2", SavedNames.withExtensionLast("Книга.fb2", "Книга.fb2 (12)"));
+        assertEquals("Книга (1).fb2", SavedNames.withExtensionLast("Книга.fb2", "Книга (1).fb2"));
+        assertEquals("Книга.txt", SavedNames.withExtensionLast("Книга.fb2", "Книга.txt"));
+        String status = AutomaticIndex.importStatus(800, 25, 100, 4000);
+        for (String part : Arrays.asList("800", "25%", "200", "12")) assertTrue(status, status.contains(part));
     }
 
     private static void writeZip(File file, String name, byte[] contents) throws IOException {

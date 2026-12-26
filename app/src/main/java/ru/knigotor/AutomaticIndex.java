@@ -50,8 +50,8 @@ final class AutomaticIndex {
     private static final int MAX_MAGNET_TRIES = 2;
     private static final int MAX_NETWORK_JOBS = 3;
     private static final int MAGNET_TIMEOUT_SECONDS = 35;
-    private static final long FIRST_BYTE_NANOS = TimeUnit.SECONDS.toNanos(55);
-    private static final long NO_PROGRESS_NANOS = TimeUnit.SECONDS.toNanos(40);
+    private static final long FIRST_BYTE_NANOS = TimeUnit.SECONDS.toNanos(120);
+    private static final long NO_PROGRESS_NANOS = TimeUnit.SECONDS.toNanos(60);
     private enum Phrase {
         PAUSED(R.string.index_paused),
         QUEUED(R.string.index_queued),
@@ -377,7 +377,7 @@ final class AutomaticIndex {
                     || old.message == Phrase.PAUSED)) {
                 long due = old.due;
                 if (old.failures > 0 && due != Long.MAX_VALUE) {
-                    due = Math.min(due, nextRetry(old.failures));
+                    due = Math.min(due, nextRetry(old.failures, old.message));
                 }
                 save(new Job(old.id, old.generation, old.failures, due, old.message, old.origin, signature)
                         .withSelection(old.selection));
@@ -662,7 +662,10 @@ final class AutomaticIndex {
         Set<String> triedMagnets = new HashSet<>();
         for (int round = 0; round <= MAX_MAGNET_TRIES; round++) {
             ensureCurrent(job);
-            if (!source.parts.equals(lastParts)) {
+            String magnet = nextIndexMagnet(source, triedMagnets);
+            // An update torrent can contain a partial INPX. Resolve the named full index first.
+            boolean pendingIndex = round < MAX_MAGNET_TRIES && namedIndex(magnet);
+            if (!pendingIndex && !source.parts.equals(lastParts)) {
                 lastParts = source.parts;
                 TorrentLibrary library = new TorrentLibrary(source, metainfo);
                 try {
@@ -680,7 +683,6 @@ final class AutomaticIndex {
                     failure = unavailable;
                 }
             }
-            String magnet = nextIndexMagnet(source, triedMagnets);
             if (magnet == null || round == MAX_MAGNET_TRIES) break;
             try {
                 triedMagnets.add(magnet);
@@ -691,6 +693,8 @@ final class AutomaticIndex {
             } catch (InterruptedIOException cancelled) {
                 throw cancelled;
             } catch (IOException unavailable) {
+                // Keep the payload as the primary part when a magnet-only bundle is retried.
+                if (source.parts.isEmpty() && namedIndex(nextIndexMagnet(source, triedMagnets))) throw unavailable;
                 failure = unavailable;
             }
         }
@@ -729,7 +733,13 @@ final class AutomaticIndex {
         throw new IndexFailure(Phrase.MISSING_INPX);
     }
 
-    private static String nextIndexMagnet(SourceRegistry.Source source, Set<String> tried) {
+    static boolean namedIndex(String magnet) {
+        if (magnet == null) return false;
+        List<TorrentCollectionImport.Source> parsed = TorrentCollectionImport.parseMagnets(magnet, "", "");
+        return !parsed.isEmpty() && basename(parsed.get(0).title).endsWith(".inpx");
+    }
+
+    static String nextIndexMagnet(SourceRegistry.Source source, Set<String> tried) {
         for (String magnet : source.magnets) {
             if (tried.contains(magnet)) continue;
             if (!source.parts.isEmpty()) {
@@ -830,9 +840,30 @@ final class AutomaticIndex {
         ensureCurrent(job);
         String key = library.primary.meta.key;
         update(job, Phrase.INDEXING::text);
-        CatalogStores.open(context, key).replaceCatalog(key, index, library.directBooks());
+        long started = SystemClock.elapsedRealtime();
+        CatalogStores.open(context, key).replaceCatalog(key, index, library.directBooks(), new Inpx.Progress() {
+            private long last;
+            @Override public void update(long books, long bytes, long total) throws IOException {
+                long elapsed = SystemClock.elapsedRealtime() - started;
+                if (total != 0 && elapsed - last < 2000) return;
+                ensureCurrent(job);
+                last = elapsed;
+                AutomaticIndex.this.update(job, () -> importStatus(books, bytes, total, elapsed));
+            }
+        });
         recordOrigin(job, origin);
         complete(job, null);
+    }
+
+    static String importStatus(long books, long bytes, long total, long elapsedMillis) {
+        if (total == 0) return UiLanguage.text(R.string.index_finishing, books);
+        long rate = books * 1000 / Math.max(1L, elapsedMillis);
+        String status = UiLanguage.text(R.string.index_count_rate, books, rate);
+        if (total <= 0 || bytes <= 0) return status;
+        double fraction = Math.min(1.0, (double) bytes / total);
+        int percent = Math.min(99, (int) (100 * fraction));
+        long seconds = Math.max(1, Math.round(elapsedMillis / 1000.0 * (1 / fraction - 1)));
+        return status + UiLanguage.text(R.string.index_read_eta, percent, seconds);
     }
 
     private void installDirect(Job job, TorrentLibrary library, List<Inpx.Book> books) throws IOException {
@@ -1066,15 +1097,17 @@ final class AutomaticIndex {
         if (task == null || task.suspended) return;
         Job now = load(job.id);
         int tries = now.failures + 1;
-        long due = nextRetry(tries);
+        long due = nextRetry(tries, message);
         save(new Job(job.id, job.generation, tries, due, message, now.origin, now.signature)
                 .withSelection(now.selection));
         sendUpdate();
     }
 
-    private static long nextRetry(int failures) {
-        return failures >= 3 ? Long.MAX_VALUE : System.currentTimeMillis()
-                + TimeUnit.SECONDS.toMillis(failures == 1 ? 45 : 180);
+    private static long nextRetry(int failures, Phrase reason) {
+        boolean stalled = reason == Phrase.NO_PEERS || reason == Phrase.NO_PROGRESS;
+        if (failures >= (stalled ? 4 : 3)) return Long.MAX_VALUE;
+        long seconds = failures == 1 ? 45 : failures == 2 ? 180 : 300;
+        return System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(seconds);
     }
 
     private Job load(String id) {

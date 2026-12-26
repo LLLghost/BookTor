@@ -2,7 +2,6 @@ package ru.knigotor.core;
 
 import com.frostwire.jlibtorrent.AlertListener;
 import com.frostwire.jlibtorrent.SessionManager;
-import com.frostwire.jlibtorrent.SessionParams;
 import com.frostwire.jlibtorrent.SettingsPack;
 import com.frostwire.jlibtorrent.TorrentFlags;
 import com.frostwire.jlibtorrent.TorrentHandle;
@@ -18,7 +17,6 @@ import com.frostwire.jlibtorrent.swig.error_code;
 import com.frostwire.jlibtorrent.swig.info_hash_t;
 import com.frostwire.jlibtorrent.swig.int_vector;
 import com.frostwire.jlibtorrent.swig.libtorrent;
-import com.frostwire.jlibtorrent.swig.settings_pack;
 import com.frostwire.jlibtorrent.swig.sha1_hash;
 import com.frostwire.jlibtorrent.swig.sha256_hash_vector_vector;
 import com.frostwire.jlibtorrent.swig.string_vector;
@@ -131,17 +129,8 @@ public final class MagnetMetadata {
         torrent_handle torrent = null;
         try {
             settings.setMaxMetadataSize(TorrentMeta.MAX_META_BYTES);
-            settings.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), false);
-            settings.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), false);
-            settings.setInteger(settings_pack.int_types.stop_tracker_timeout.swigValue(), 2);
-            SessionParams sessionParams = new SessionParams(settings);
-            try {
-                sessionParams.setPosixDiskIO();
-                session.addListener(alerts);
-                session.start(sessionParams);
-            } finally {
-                sessionParams.swig().delete();
-            }
+            session.addListener(alerts);
+            TorrentSessions.start(session, settings);
 
             params.setSave_path(storage.toString());
             params.setFlags(params.getFlags().and_(TorrentFlags.AUTO_MANAGED.inv())
@@ -172,7 +161,7 @@ public final class MagnetMetadata {
         } finally {
             boolean interrupted = Thread.interrupted();
             try {
-                session.stop();
+                TorrentSessions.stop(session);
             } finally {
                 if (torrent != null) torrent.delete();
                 trackers.delete();

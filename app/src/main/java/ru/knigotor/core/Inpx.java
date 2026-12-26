@@ -3,6 +3,7 @@ package ru.knigotor.core;
 import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -93,15 +94,59 @@ public final class Inpx {
     }
 
     public static long parse(File inpx, BookConsumer sink) throws IOException {
+        return parse(inpx, sink, null);
+    }
+
+    /** Byte counts refer to uncompressed INP data. A negative total means no ZIP directory. */
+    public interface Progress {
+        void update(long books, long bytes, long total) throws IOException;
+    }
+
+    private static final class Meter extends FilterInputStream {
+        long bytes;
+        Meter(InputStream stream) { super(stream); }
+        @Override public int read(byte[] b, int off, int len) throws IOException {
+            int n = super.read(b, off, len);
+            if (n > 0) bytes += n;
+            return n;
+        }
+        @Override public int read() throws IOException {
+            int value = super.read();
+            if (value >= 0) bytes++;
+            return value;
+        }
+    }
+
+    public static long parse(File inpx, BookConsumer sink, Progress progress) throws IOException {
         ZipFile opened;
         try {
             opened = new ZipFile(inpx);
         } catch (ZipException badDirectory) {
             // Some INPX exports have readable local entries but no ZIP end record.
-            return parseLocalEntries(inpx, sink);
+            if (progress == null) return parseLocalEntries(inpx, sink);
+            long[] books = {0};
+            return parseLocalEntries(inpx, book -> {
+                sink.accept(book);
+                if (++books[0] % 512 == 0) progress.update(books[0], 0, -1);
+            });
         }
         try (ZipFile zip = opened) {
             Map<String, Integer> columns = readColumns(zip);
+            long total = 0;
+            if (progress != null) {
+                Enumeration<? extends ZipEntry> files = zip.entries();
+                while (files.hasMoreElements()) {
+                    ZipEntry file = files.nextElement();
+                    if (!isRecordEntry(file)) continue;
+                    if (file.getSize() < 0 || Long.MAX_VALUE - total < file.getSize()) {
+                        total = -1;
+                        break;
+                    }
+                    total += file.getSize();
+                }
+            }
+            final long size = total;
+            long completed = 0;
             long count = 0;
             boolean hasRecords = false;
             Enumeration<? extends ZipEntry> entries = zip.entries();
@@ -112,7 +157,20 @@ public final class Inpx {
                 }
                 hasRecords = true;
                 try (InputStream input = zip.getInputStream(entry)) {
-                    count += readRecords(archiveForRecord(entry.getName()), input, columns, sink);
+                    String archive = archiveForRecord(entry.getName());
+                    if (progress == null) {
+                        count += readRecords(archive, input, columns, sink);
+                    } else {
+                        Meter meter = new Meter(input);
+                        final long previous = completed;
+                        long[] books = {count};
+                        count += readRecords(archive, meter, columns, book -> {
+                            sink.accept(book);
+                            if (++books[0] % 512 == 0) progress.update(books[0], previous + meter.bytes, size);
+                        });
+                        completed += meter.bytes;
+                        progress.update(count, completed, size);
+                    }
                 }
             }
             return requireRecords(hasRecords, count);

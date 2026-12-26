@@ -5,7 +5,6 @@ import com.frostwire.jlibtorrent.AlertListener;
 import com.frostwire.jlibtorrent.FileStorage;
 import com.frostwire.jlibtorrent.Priority;
 import com.frostwire.jlibtorrent.SessionManager;
-import com.frostwire.jlibtorrent.SessionParams;
 import com.frostwire.jlibtorrent.SettingsPack;
 import com.frostwire.jlibtorrent.StorageMode;
 import com.frostwire.jlibtorrent.TorrentFlags;
@@ -59,6 +58,7 @@ public final class TorrentReader implements AutoCloseable {
     private volatile PieceSignal expectedPiece;
     private RandomAccessFile data;
     private boolean started;
+    private boolean announced;
     private boolean closed;
 
     public TorrentReader(File metainfo, File storage, Progress progress) throws IOException {
@@ -109,38 +109,29 @@ public final class TorrentReader implements AutoCloseable {
             padding = paddingRanges(info.files());
 
             settings.setBoolean(settings_pack.bool_types.close_redundant_connections.swigValue(), false);
-            settings.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), false);
-            settings.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), false);
-            settings.setInteger(settings_pack.int_types.stop_tracker_timeout.swigValue(), 2);
-            SessionParams sessionParams = new SessionParams(settings);
-            try {
-                sessionParams.setPosixDiskIO();
-                session.addListener(new AlertListener() {
-                    @Override
-                    public int[] types() {
-                        return budget == null ? new int[] { AlertType.CACHE_FLUSHED.swig() }
-                                : new int[] { AlertType.CACHE_FLUSHED.swig(), AlertType.PIECE_FINISHED.swig() };
-                    }
+            session.addListener(new AlertListener() {
+                @Override
+                public int[] types() {
+                    return budget == null ? new int[] { AlertType.CACHE_FLUSHED.swig() }
+                            : new int[] { AlertType.CACHE_FLUSHED.swig(), AlertType.PIECE_FINISHED.swig() };
+                }
 
-                    @Override
-                    public void alert(Alert<?> alert) {
-                        if (alert instanceof PieceFinishedAlert) {
-                            PieceSignal expected = expectedPiece;
-                            if (expected != null && expected.index == ((PieceFinishedAlert) alert).pieceIndex()) {
-                                expected.verified.countDown();
-                            }
-                            return;
+                @Override
+                public void alert(Alert<?> alert) {
+                    if (alert instanceof PieceFinishedAlert) {
+                        PieceSignal expected = expectedPiece;
+                        if (expected != null && expected.index == ((PieceFinishedAlert) alert).pieceIndex()) {
+                            expected.verified.countDown();
                         }
-                        CountDownLatch completed = flushCompleted;
-                        if (completed != null) {
-                            completed.countDown();
-                        }
+                        return;
                     }
-                });
-                session.start(sessionParams);
-            } finally {
-                sessionParams.swig().delete();
-            }
+                    CountDownLatch completed = flushCompleted;
+                    if (completed != null) {
+                        completed.countDown();
+                    }
+                }
+            });
+            TorrentSessions.start(session, settings);
 
             AddTorrentParams params = new AddTorrentParams();
             error_code error = new error_code();
@@ -162,7 +153,7 @@ public final class TorrentReader implements AutoCloseable {
                 params.swig().delete();
             }
         } catch (IOException | RuntimeException | LinkageError e) {
-            stopSession();
+            TorrentSessions.stop(session);
             throw e;
         } finally {
             info.swig().delete();
@@ -340,7 +331,13 @@ public final class TorrentReader implements AutoCloseable {
             } finally {
                 status.swig().delete();
             }
-            if (System.nanoTime() - lastProgress >= TimeUnit.SECONDS.toNanos(STALL_TIMEOUT_SECONDS)) {
+            long stalled = System.nanoTime() - lastProgress;
+            if (!announced && peers == 0 && stalled >= TimeUnit.SECONDS.toNanos(20)) {
+                announced = true;
+                torrent.forceReannounce();
+                torrent.forceDHTAnnounce();
+            }
+            if (stalled >= TimeUnit.SECONDS.toNanos(STALL_TIMEOUT_SECONDS)) {
                 throw new IOException("Загрузка остановилась: нет пиров с нужным куском или данные не поступают");
             }
             try {
@@ -398,17 +395,6 @@ public final class TorrentReader implements AutoCloseable {
         }
     }
 
-    private void stopSession() {
-        boolean interrupted = Thread.interrupted();
-        try {
-            session.stop();
-        } finally {
-            if (interrupted) {
-                Thread.currentThread().interrupt();
-            }
-        }
-    }
-
     @Override
     public synchronized void close() throws IOException {
         if (closed) {
@@ -420,7 +406,7 @@ public final class TorrentReader implements AutoCloseable {
                 data.close();
             }
         } finally {
-            stopSession();
+            TorrentSessions.stop(session);
             torrent.swig().delete();
         }
     }

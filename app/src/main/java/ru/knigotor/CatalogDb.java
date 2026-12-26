@@ -157,6 +157,10 @@ public final class CatalogDb extends SQLiteOpenHelper {
                 + " votes INTEGER NOT NULL CHECK(votes >= 0), provider TEXT NOT NULL, url TEXT NOT NULL,"
                 + " checked_at INTEGER NOT NULL CHECK(checked_at > 0),"
                 + " PRIMARY KEY(source_key, archive, file_name)) WITHOUT ROWID");
+        createRatingIndex(db);
+    }
+
+    private static void createRatingIndex(SQLiteDatabase db) {
         db.execSQL("CREATE INDEX books_by_rating ON books(rating_score DESC, rating_votes DESC, title_key)");
     }
 
@@ -303,12 +307,18 @@ public final class CatalogDb extends SQLiteOpenHelper {
     }
 
     long replaceCatalog(String sourceKey, File inpx, Iterable<Inpx.Book> direct) throws IOException {
+        return replaceCatalog(sourceKey, inpx, direct, null);
+    }
+
+    long replaceCatalog(String sourceKey, File inpx, Iterable<Inpx.Book> direct, Inpx.Progress progress)
+            throws IOException {
         return replaceCatalog(sourceKey, sink -> {
-            long count = Inpx.parse(inpx, sink);
+            long count = Inpx.parse(inpx, sink, progress);
             for (Inpx.Book record : direct) {
                 sink.accept(record);
                 count++;
             }
+            if (progress != null) progress.update(count, 0, 0);
             return count;
         });
     }
@@ -333,6 +343,11 @@ public final class CatalogDb extends SQLiteOpenHelper {
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransactionNonExclusive();
         try {
+            // Rebuild secondary indexes in bulk. Rollback restores both schema and rows on cancellation.
+            for (String name : new String[]{"books_locator", "books_by_title", "books_by_author",
+                    "books_by_series", "book_author_lookup", "books_by_rating"}) {
+                db.execSQL("DROP INDEX " + name);
+            }
             db.execSQL("DELETE FROM book_author");
             db.execSQL("DELETE FROM catalog_filter");
             db.execSQL("DELETE FROM books");
@@ -363,7 +378,11 @@ public final class CatalogDb extends SQLiteOpenHelper {
                     + " catalog_revision, ol_snapshot) VALUES (1, ?, ?, 1,"
                     + " COALESCE((SELECT catalog_revision + 1 FROM catalog_source WHERE singleton = 1), 1), '')",
                     new Object[]{sourceKey, count});
+            createMetadataIndexes(db);
+            ensureNotInterrupted();
             restoreRatings(db, sourceKey);
+            createRatingIndex(db);
+            ensureNotInterrupted();
             db.setTransactionSuccessful();
             return count;
         } finally {
@@ -758,6 +777,7 @@ public final class CatalogDb extends SQLiteOpenHelper {
         final Double seriesPosition;
         final Double ratingScore;
         final long ratingVotes;
+        final int relevance;
 
         RankedRow(Cursor cursor) {
             book = readBook(cursor);
@@ -768,6 +788,7 @@ public final class CatalogDb extends SQLiteOpenHelper {
             seriesPosition = cursor.isNull(14) ? null : cursor.getDouble(14);
             ratingScore = cursor.isNull(15) ? null : cursor.getDouble(15);
             ratingVotes = cursor.getLong(16);
+            relevance = cursor.getColumnCount() > 17 ? cursor.getInt(17) : 0;
         }
     }
 
@@ -905,7 +926,12 @@ public final class CatalogDb extends SQLiteOpenHelper {
         if (genreKey.indexOf(':') >= 0) return null;
 
         List<String> args = new ArrayList<>();
-        StringBuilder sql = new StringBuilder("SELECT ").append(columns).append(" FROM ");
+        StringBuilder sql = new StringBuilder("SELECT ").append(columns);
+        if (textSearch && (BOOK_COLUMNS.equals(columns) || RANKED_COLUMNS.equals(columns))) {
+            // Rank before LIMIT and carry the same score into the cross-catalog merge.
+            appendRelevance(sql, args, canonicalQuery);
+        }
+        sql.append(" FROM ");
         if (textSearch) sql.append("book_fts JOIN books b ON b.id = book_fts.docid");
         else sql.append("books b");
         if (!authorKey.isEmpty()) sql.append(" JOIN book_author a ON a.book_id = b.id");
@@ -955,6 +981,27 @@ public final class CatalogDb extends SQLiteOpenHelper {
         return new FindSql(sql, args, canonicalQuery, authorKey, textSearch);
     }
 
+    private static void appendRelevance(StringBuilder sql, List<String> args, String query) {
+        sql.append(", (CASE WHEN b.title_key = ? THEN 0");
+        args.add(query);
+        // Include both "surname title" and "title surname" without matching partial title words.
+        for (int split = query.indexOf(' '), n = 1; split > 0 && n < MAX_QUERY_TOKENS;
+             split = query.indexOf(' ', split + 1), n++) {
+            String left = query.substring(0, split);
+            String right = query.substring(split + 1);
+            titleAndAuthor(sql, args, left, right);
+            titleAndAuthor(sql, args, right, left);
+        }
+        sql.append(" ELSE 4 END + CASE WHEN b.language_key = ? THEN 0 ELSE 1 END) AS relevance");
+        args.add(UiLanguage.locale().getLanguage());
+    }
+
+    private static void titleAndAuthor(StringBuilder sql, List<String> args, String title, String author) {
+        sql.append(" WHEN b.title_key = ? AND instr(' ' || b.author_sort || ' ', ?) > 0 THEN 2");
+        args.add(title);
+        args.add(" " + author + " ");
+    }
+
     private static void appendOrder(FindSql request, int order) {
         StringBuilder sql = request.sql;
         List<String> args = request.args;
@@ -978,8 +1025,7 @@ public final class CatalogDb extends SQLiteOpenHelper {
         } else if (!request.authorKey.isEmpty()) {
             sql.append("(b.series_key = ''), b.series_key, ").append(SERIES_ORDER);
         } else if (exactTitleFirst) {
-            sql.append("(b.title_key <> ?), book_fts.docid");
-            args.add(canonicalQuery);
+            sql.append("relevance, book_fts.docid");
         } else {
             sql.append(request.textSearch ? "book_fts.docid" : "b.id");
         }
