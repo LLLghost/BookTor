@@ -18,7 +18,6 @@
     <string name="error_torrent_no_sources">No torrent files, INPX files, or magnet links found.</string>
     <string name="error_torrent_input_size">The source file is empty or larger than 128 MiB.</string>
     <string name="error_inpx_no_entries">The INPX catalog does not contain any .inp entries.</string>
-    <string name="error_rar_unavailable">This build cannot extract RAR files. Use the build with RAR support.</string>
     <string name="error_rar_encrypted">The RAR archive is encrypted.</string>
     <string name="error_rar_multipart">Multi-volume RAR archives are not supported.</string>
     <string name="error_rar_v5">This archive requires RAR5, but only RAR4 is supported.</string>

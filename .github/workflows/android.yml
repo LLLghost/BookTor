@@ -40,39 +40,28 @@ jobs:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
           log-accepted-android-sdk-licenses: 'false'
 
-      - name: Build and test both editions
+      - name: Build and test Booktor
         run: |
-          ./gradlew --no-daemon --stacktrace \
-            :app:assembleOpenSourceDebug :app:testOpenSourceDebugUnitTest \
-            :app:assembleRarDebug :app:testRarDebugUnitTest
+          ./gradlew --no-daemon --stacktrace :app:assembleDebug :app:testDebugUnitTest
+          python3 -m unittest discover -s scripts
 
-      - name: Verify RAR is isolated to the optional edition
+      - name: Verify packaged notices
         run: |
-          ./gradlew --no-daemon :app:dependencies \
-            --configuration openSourceDebugRuntimeClasspath > "$RUNNER_TEMP/knigotor-runtime.txt"
-          if grep -Ei 'com\.github\.junrar|org\.slf4j' "$RUNNER_TEMP/knigotor-runtime.txt"; then
-            echo 'RAR-only dependencies found in the default edition' >&2
-            exit 1
-          fi
           python3 - <<'PY'
           from pathlib import Path
           from zipfile import ZipFile
 
-          rar_notice = 'assets/THIRD_PARTY_NOTICES_RAR'
-          base_notice = 'assets/THIRD_PARTY_NOTICES'
-          for edition, expected_rar in [('openSource', False), ('rar', True)]:
-              paths = list(Path('app/build/outputs/apk', edition, 'debug').glob('*.apk'))
-              assert len(paths) == 1, (edition, paths)
-              with ZipFile(paths[0]) as apk:
-                  assert base_notice in apk.namelist(), edition
-                  assert (rar_notice in apk.namelist()) == expected_rar, edition
+          apk, = Path('app/build/outputs/apk/debug').glob('*.apk')
+          with ZipFile(apk) as archive:
+              for name in ['THIRD_PARTY_NOTICES', 'THIRD_PARTY_NOTICES_RAR']:
+                  assert archive.read('assets/' + name).strip(), name
           PY
 
-      - name: Upload openSource debug APK
+      - name: Upload debug APK
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: KnigoTorrent-openSource-debug
-          path: app/build/outputs/apk/openSource/debug/*.apk
+          name: Booktor-debug
+          path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
 
@@ -81,6 +70,6 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: Android-unit-test-reports
-          path: app/build/test-results/test*DebugUnitTest/*.xml
+          path: app/build/test-results/testDebugUnitTest/*.xml
           if-no-files-found: ignore
           retention-days: 14

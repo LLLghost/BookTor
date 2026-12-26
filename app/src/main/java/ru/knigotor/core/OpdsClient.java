@@ -61,8 +61,14 @@ public final class OpdsClient {
     public static final class Credentials {
         private final URI origin;
         private final String authorization;
+        private final boolean allowHttp;
 
         public Credentials(URI catalogUri, String username, String password) {
+            this(catalogUri, username, password, false);
+        }
+
+        public Credentials(URI catalogUri, String username, String password, boolean allowHttp) {
+            this.allowHttp = allowHttp;
             origin = validHttp(catalogUri);
             if (origin == null) throw new IllegalArgumentException("Нужен URL каталога HTTP(S).");
             String user = value(username);
@@ -256,10 +262,20 @@ public final class OpdsClient {
         }
     }
 
+    static void checkTransport(URI target, URI previous, Credentials credentials) throws IOException {
+        if (Credentials.https(target)) return;
+        if (credentials == null || !credentials.allowHttp || !sameOrigin(credentials.origin, target)
+                || (previous != null && Credentials.https(previous))) {
+            throw new IOException("Небезопасный переход по HTTP заблокирован.");
+        }
+    }
+
     private static Response open(URI uri, Credentials credentials, String accept) throws IOException {
         URI current = checkedUri(uri);
+        URI previous = null;
         for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
             checkInterrupted();
+            checkTransport(current, previous, credentials);
             HttpURLConnection connection;
             try {
                 connection = (HttpURLConnection) current.toURL().openConnection();
@@ -288,6 +304,7 @@ public final class OpdsClient {
                     URI target = resolve(current, connection.getHeaderField("Location"));
                     if (target == null) throw new IOException("Сервер вернул неверный адрес переадресации.");
                     if (hop == MAX_REDIRECTS) throw new IOException("Слишком много переадресаций.");
+                    previous = current;
                     current = target;
                     continue;
                 }

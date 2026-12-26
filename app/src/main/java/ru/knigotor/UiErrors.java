@@ -21,6 +21,7 @@ final class UiErrors {
         switch (message) {
             case "Не удалось защитить пароль OPDS. Проверь доступность хранилища ключей.": return UiLanguage.text(R.string.error_opds_password_protect);
             case "Не удалось прочитать защищённый пароль OPDS. Если проблема повторяется, добавь каталог заново.": return UiLanguage.text(R.string.error_opds_password_read);
+            case "Небезопасный переход по HTTP заблокирован.": return UiLanguage.text(R.string.opds_http_blocked);
             case "Нужен URL каталога HTTP(S).": return UiLanguage.text(R.string.error_opds_url);
             case "Для OPDS с логином или паролем нужен адрес https://.": return UiLanguage.text(R.string.error_opds_https);
             case "Имя пользователя не может содержать двоеточие.": return UiLanguage.text(R.string.error_opds_username_colon);
@@ -37,7 +38,6 @@ final class UiErrors {
             case "Не найдено .torrent, INPX или magnet-ссылок.": return UiLanguage.text(R.string.error_torrent_no_sources);
             case "Файл источников пуст или превышает 128 МиБ.": return UiLanguage.text(R.string.error_torrent_input_size);
             case "В каталоге INPX отсутствуют записи .inp.": return UiLanguage.text(R.string.error_inpx_no_entries);
-            case "Эта сборка не распаковывает RAR. Нужна сборка с поддержкой RAR.": return UiLanguage.text(R.string.error_rar_unavailable);
             case "Архив RAR зашифрован.": return UiLanguage.text(R.string.error_rar_encrypted);
             case "Многотомные архивы RAR не поддерживаются.": return UiLanguage.text(R.string.error_rar_multipart);
             case "Для этого архива нужна поддержка RAR5. Сейчас доступен RAR4.": return UiLanguage.text(R.string.error_rar_v5);

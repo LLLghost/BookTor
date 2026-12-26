@@ -25,7 +25,7 @@ In **Settings → Book ratings**, download a ratings pack or let Booktor update 
 ## Requirements and limitations
 
 - Android 8.0+ (API 26) on **ARM64** or **x86-64**. On Android 8–9, you select the destination for a single file when saving it. Saving a multi-file audiobook requires Android 10 or later.
-- The default edition supports ZIP/ZIP64, ISO 9660/Joliet, and OPDS 1.2/2.0. The optional `rar` edition adds support for single-volume, unencrypted RAR4 archives. RAR5, multi-volume RAR, and encrypted RAR are not supported.
+- Booktor supports ZIP/ZIP64, ISO 9660/Joliet, OPDS 1.2/2.0 and single-volume, unencrypted RAR4 archives. RAR5, multi-volume RAR, and encrypted RAR are not supported.
 - You can search imported torrent catalogs offline. Downloading a book that is not cached requires available peers. BitTorrent transfers whole pieces, so the transfer size can exceed the book size.
 - Booktor does not include books, catalogs, torrent files, or magnet links. Add only sources and materials you are allowed to use.
 - Online metadata lookup uses FantLab and Open Library. For details about network requests and OPDS authentication, see the [privacy notes (Russian)](SECURITY.md#приватность).
@@ -35,13 +35,13 @@ In **Settings → Book ratings**, download a ratings pack or let Booktor update 
 Install **JDK 17**, **Android SDK Platform 35**, and **Build Tools 35.0.0**. Set `ANDROID_HOME` or set `sdk.dir` in an untracked `local.properties` file. The first build needs internet access to fetch tools and dependencies, including JARs from FrostWire's Maven repository.
 
 ```sh
-./gradlew assembleOpenSourceDebug
+./gradlew assembleDebug
 ```
 
-On Windows, use `gradlew.bat assembleOpenSourceDebug`. The APK is in `app/build/outputs/apk/openSource/debug/`. This is a debug build, not a signed release.
+On Windows, use `gradlew.bat assembleDebug`. The APK is in `app/build/outputs/apk/debug/`. This is a debug build, not a signed release.
 
-For RAR4 support, run `assembleRarDebug`. Its APK is in `app/build/outputs/apk/rar/debug/`. The two editions use the same application ID by default. To install a build alongside the main app, add `-PparallelInstall`. See the [release checklist (Russian)](RELEASING.md#совместимость-с-предыдущими-apk) for update compatibility and package suffixes.
+Gradle generates a local debug key automatically. To install a build alongside the main app, add `-PparallelInstall`. See the [release checklist (Russian)](RELEASING.md#совместимость-с-предыдущими-apk) for update compatibility and package suffixes.
 
 ## License
 
-Booktor's own code is released under the [MIT License](LICENSE). Dependencies have their own licenses. The `openSource` edition excludes Junrar; the optional `rar` edition includes it under separate UnRAR terms. See the [dependency breakdown (Russian)](docs/dependencies.md) and the third-party notices in the source and APK.
+Booktor's own code is released under the [MIT License](LICENSE). Dependencies have their own licenses. All builds include Junrar under separate UnRAR terms. See the [dependency breakdown (Russian)](docs/dependencies.md) and the third-party notices in the source and APK.

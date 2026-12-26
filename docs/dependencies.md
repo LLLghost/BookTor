@@ -18,7 +18,7 @@
 используется при сборке, а системные
 библиотеки самого Android поставляются ОС, а не Книготором.
 
-## Только в варианте `rar`
+## Поддержка RAR4 во всех APK
 
 - [Junrar 7.6.0](https://github.com/junrar/junrar/blob/v7.6.0/LICENSE), UnRAR.
   Лицензия допускает чтение RAR, но ограничивает использование кода для
@@ -28,9 +28,8 @@
   MIT: транзитивная runtime-зависимость [Junrar](https://central.sonatype.com/artifact/com.github.junrar/junrar/7.6.0).
 
 Уведомления обоих компонентов находятся в
-[THIRD_PARTY_NOTICES_RAR](../app/src/rar/assets/THIRD_PARTY_NOTICES_RAR).
-Вариант `openSource` не включает ни библиотеку Junrar, ни это уведомление.
-Он сохраняет ZIP/ZIP64, ISO и OPDS, но не распаковывает RAR.
+[THIRD_PARTY_NOTICES_RAR](../app/src/main/assets/THIRD_PARTY_NOTICES_RAR).
+Код UnRAR нельзя использовать для разработки совместимого с RAR (WinRAR) архиватора.
 
 ## Сборка и тесты
 
@@ -53,11 +52,11 @@ Gradle Wrapper распространяется в исходном репози
 
 Это контрольные суммы артефактов релиза, не утверждение о побитовой
 воспроизводимости сторонних JNI-бинарников. При обновлении зависимостей
-проверь оба графа:
+проверь графы зависимостей debug и release:
 
 ```sh
-./gradlew :app:dependencies --configuration openSourceDebugRuntimeClasspath
-./gradlew :app:dependencies --configuration rarDebugRuntimeClasspath
+./gradlew :app:dependencies --configuration debugRuntimeClasspath
+./gradlew :app:dependencies --configuration releaseRuntimeClasspath
 ```
 
 Сверь отпечатки платформенных JAR и обнови уведомления до публикации APK.

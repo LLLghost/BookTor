@@ -45,6 +45,7 @@ public final class SparseZip {
         try (InputStream input = openEntry(source, archiveSize, entryName)) {
             byte[] buffer = new byte[BUFFER_SIZE];
             for (int length; (length = input.read(buffer)) != -1; ) {
+                if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
                 output.write(buffer, 0, length);
             }
         }
@@ -56,6 +57,7 @@ public final class SparseZip {
      */
     public static InputStream openEntry(Range source, long archiveSize, String entryName)
             throws IOException {
+        if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
         Directory directory = readDirectory(source, archiveSize);
         Entry entry = findEntry(source, directory, entryName.replace('\\', '/'));
         if (entry == null) {

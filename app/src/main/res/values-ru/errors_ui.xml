@@ -18,7 +18,6 @@
     <string name="error_torrent_no_sources">Не найдено .torrent, INPX или magnet-ссылок.</string>
     <string name="error_torrent_input_size">Файл источников пуст или превышает 128 МиБ.</string>
     <string name="error_inpx_no_entries">В каталоге INPX отсутствуют записи .inp.</string>
-    <string name="error_rar_unavailable">Эта сборка не распаковывает RAR. Нужна сборка с поддержкой RAR.</string>
     <string name="error_rar_encrypted">Архив RAR зашифрован.</string>
     <string name="error_rar_multipart">Многотомные архивы RAR не поддерживаются.</string>
     <string name="error_rar_v5">Для этого архива нужна поддержка RAR5. Сейчас доступен RAR4.</string>

@@ -68,7 +68,6 @@
     <string name="book_original_file">Original file</string>
     <string name="book_pick_edition">Choose an edition</string>
     <string name="book_pick_language">Choose a language</string>
-    <string name="book_rar_description">Descriptions from RAR archives are only available in the RAR-enabled build.</string>
     <string name="book_rating_checking">Checking rating…</string>
     <string name="book_rating_not_found">No rating found</string>
     <string name="book_rating_retry_a11y">%1$s. Retry search.</string>

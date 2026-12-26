@@ -68,7 +68,6 @@
     <string name="book_original_file">Исходный файл</string>
     <string name="book_pick_edition">Выбери издание</string>
     <string name="book_pick_language">Выбери язык</string>
-    <string name="book_rar_description">Описание из RAR доступно только в сборке с поддержкой RAR.</string>
     <string name="book_rating_checking">Проверяю оценку…</string>
     <string name="book_rating_not_found">Оценка не найдена</string>
     <string name="book_rating_retry_a11y">%1$s. Повторить поиск</string>

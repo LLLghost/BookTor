@@ -20,10 +20,6 @@ public final class SparseRar {
     private SparseRar() {
     }
 
-    public static boolean isSupported() {
-        return true;
-    }
-
     /** Lets an overlaid library try the older archive only after a confirmed miss. */
     public static final class EntryNotFoundException extends IOException {
         EntryNotFoundException() {
@@ -37,6 +33,7 @@ public final class SparseRar {
         if (wanted.isEmpty() || archiveSize < 8) {
             throw new IOException("Некорректное имя книги или заголовок архива RAR.");
         }
+        checkInterrupted();
         requireRar4(source);
 
         RangeChannel channel = new RangeChannel(source, archiveSize);

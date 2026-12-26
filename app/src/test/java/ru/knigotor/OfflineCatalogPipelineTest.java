@@ -79,6 +79,27 @@ public class OfflineCatalogPipelineTest {
         }
     }
 
+    @Test public void findsLastEntryInLargeIndex() throws IOException {
+        File index = temporary.newFile("large.inpx");
+        int count = 10000;
+        try (ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(index))) {
+            zip.putNextEntry(new ZipEntry("large.inp"));
+            for (int i = 1; i <= count; i++) {
+                String id = Integer.toString(i);
+                String title = i == count ? "Лунный маяк" : "Том " + id;
+                String row = String.join("\u0004", "Лунная,Мира,", "sf", title, "", "", id,
+                        "100", id, "0", "fb2", "2026-01-01", "ru", "", "");
+                zip.write((row + "\n").getBytes(StandardCharsets.UTF_8));
+            }
+        }
+        try (CatalogDb database = new CatalogDb(RuntimeEnvironment.getApplication(), null)) {
+            assertEquals(count, database.replaceCatalog("large", index));
+            List<Inpx.Book> matches = database.search("large", "маяк", 10, 0);
+            assertEquals(1, matches.size());
+            assertEquals(count + ".fb2", matches.get(0).file);
+        }
+    }
+
     private static void writeZip(File file, String name, byte[] contents) throws IOException {
         try (ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(file))) {
             zip.putNextEntry(new ZipEntry(name));

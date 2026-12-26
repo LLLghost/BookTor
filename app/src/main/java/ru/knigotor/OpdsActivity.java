@@ -82,6 +82,7 @@ public final class OpdsActivity extends Activity {
     private Job working;
     private Export pendingExport;
     private AlertDialog details;
+    private AlertDialog httpConsent;
 
     private TextView title;
     private TextView sourceLine;
@@ -114,18 +115,29 @@ public final class OpdsActivity extends Activity {
             reloadButton.setEnabled(false);
             return;
         }
-        prepareSource(registry, source.id, state);
+        if (source.url.regionMatches(true, 0, "http:", 0, 5)) {
+            httpConsent = new AlertDialog.Builder(this)
+                    .setTitle(UiLanguage.text(R.string.opds_http_title))
+                    .setMessage(Uri.parse(source.url).getAuthority() + "\n\n" + UiLanguage.text(R.string.opds_http_warning))
+                    .setPositiveButton(UiLanguage.text(R.string.opds_http_continue),
+                            (dialog, which) -> prepareSource(registry, source.id, state, source.url))
+                    .setNegativeButton(UiLanguage.text(R.string.opds_cancel), (dialog, which) -> finish())
+                    .setOnCancelListener(dialog -> finish())
+                    .show();
+        } else {
+            prepareSource(registry, source.id, state, null);
+        }
     }
 
-    private void prepareSource(SourceRegistry registry, String sourceId, Bundle state) {
-        Job job = new Job(() -> prepareSource(registry, sourceId, state));
+    private void prepareSource(SourceRegistry registry, String sourceId, Bundle state, String approvedUrl) {
+        Job job = new Job(() -> prepareSource(registry, sourceId, state, approvedUrl));
         start(job, UiLanguage.text(R.string.opds_checking_settings), UiLanguage.text(R.string.opds_settings_read_failed), task -> {
             try {
                 SourceRegistry.Source source = registry.find(sourceId);
                 if (source == null || !source.opds()) throw new IOException(UiLanguage.text(R.string.source_disconnected));
                 URI endpoint = new URI(source.url);
                 return new PreparedSource(endpoint, new OpdsClient.Credentials(
-                        endpoint, source.username, registry.opdsPassword(sourceId)));
+                        endpoint, source.username, registry.opdsPassword(sourceId), source.url.equals(approvedUrl)));
             } catch (IOException | IllegalArgumentException invalidSource) {
                 throw new LoadError(UiErrors.describe(invalidSource.getMessage(),
                         UiLanguage.text(R.string.opds_settings_read_failed)));
@@ -164,6 +176,7 @@ public final class OpdsActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (httpConsent != null) httpConsent.dismiss();
         if (details != null) details.dismiss();
         stopJob();
         if (isFinishing() && pendingExport != null) remove(pendingExport.file);

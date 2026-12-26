@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="opds_http_title">Unencrypted catalog</string>
+    <string name="opds_http_warning">Others on the network may read or change searches and downloads. Use HTTPS if available. Allow HTTP for this server until you leave the catalog?</string>
+    <string name="opds_http_continue">Allow HTTP</string>
+    <string name="opds_http_blocked">Blocked an insecure HTTP link.</string>
     <string name="opds_address_invalid">The OPDS catalog address is invalid.</string>
     <string name="opds_audiobook">Audiobook</string>
     <string name="opds_auth_failed">The catalog denied access. Check your username and password.</string>

@@ -26,21 +26,6 @@ android {
         ndk { abiFilters.addAll(requestedApkAbi == null ? supportedApkAbis : [requestedApkAbi]) }
     }
 
-    signingConfigs {
-        debugConfig {
-            storeFile file("${rootDir}/debug.keystore")
-            storePassword 'android'
-            keyAlias 'androiddebugkey'
-            keyPassword 'android'
-        }
-    }
-
-    buildTypes {
-        debug {
-            signingConfig signingConfigs.debugConfig
-        }
-    }
-
     testOptions {
         unitTests.includeAndroidResources = true
     }

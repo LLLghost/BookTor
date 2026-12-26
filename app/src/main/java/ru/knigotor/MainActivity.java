@@ -57,10 +57,8 @@ import ru.knigotor.core.Fb2Converter;
 import ru.knigotor.core.Fb2Metadata;
 import ru.knigotor.core.Inpx;
 import ru.knigotor.core.MagnetMetadata;
-import ru.knigotor.core.SparseRar;
 import ru.knigotor.core.TorrentCollectionImport;
 import ru.knigotor.core.SeriesOrder;
-import ru.knigotor.core.SparseZip;
 import ru.knigotor.core.TorrentMeta;
 import ru.knigotor.core.TorrentRanges;
 
@@ -72,12 +70,10 @@ import java.io.InputStream;
 import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.math.BigDecimal;
-import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import static ru.knigotor.UiLanguage.text;
 
 import java.text.NumberFormat;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -89,9 +85,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
-import java.util.function.Predicate;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
     private static final int PICK_TORRENT = 101;
@@ -105,22 +98,17 @@ public final class MainActivity extends Activity {
     private static final int TAB_SHELF = 2;
     private static final int PAGE_SETTINGS = 1;
     private static final int PAGE_SOURCES = 2;
-    private static final int PAGE_SIZE = 60;
     private static final int RATINGS_BATCH_SIZE = 12;
     private static final long RATING_RECHECK = 30L * 24 * 60 * 60 * 1000;
     private static final long UNRATED_RECHECK = 7L * 24 * 60 * 60 * 1000;
-    private static final long MAX_FB2_BYTES = 256L * 1024 * 1024;
     private static final long MAX_INDEX_BYTES = 256L * 1024 * 1024;
     private static final long ANNOTATION_DEADLINE_MILLIS = 19_000L;
 
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final ExecutorService operations = Executors.newSingleThreadExecutor();
-    private final ExecutorService searches = Executors.newSingleThreadExecutor();
-    private final ExecutorService details = Executors.newFixedThreadPool(2);
-    private final ExecutorService annotations = Executors.newFixedThreadPool(2);
-    private final ExecutorService ratingRequests = Executors.newFixedThreadPool(2);
-    private final ExecutorService offlineRatingRequests = Executors.newSingleThreadExecutor();
-    private final ExecutorService onlineDiscoveryRequests = Executors.newSingleThreadExecutor();
+    private final CatalogWorkers workers = new CatalogWorkers();
+    private final CatalogPager pager = new CatalogPager(workers.searches, this::post);
+    private BookTransfers transfers;
+    private BookAnnotations annotations;
     private final java.util.concurrent.atomic.AtomicInteger offlineRatingGeneration =
             new java.util.concurrent.atomic.AtomicInteger();
     private final ArrayList<Inpx.Book> books = new ArrayList<>();
@@ -139,7 +127,6 @@ public final class MainActivity extends Activity {
     private BookDetailsStore bookDetails;
     private List<IndexedSource> indexedSources = Collections.emptyList();
     private String scopeId;
-    private CatalogSearch.Pages searchPages;
     private volatile int catalogRefreshGeneration;
     private volatile int cardRequest;
     private long catalogSize;
@@ -158,14 +145,11 @@ public final class MainActivity extends Activity {
     private int mediaFilter;
     private Uri lastBook;
     private String lastMime;
-    private boolean paging;
-    private boolean hasMore;
-    private volatile int searchGeneration;
     private String query = "";
     private String discoveryQuery = "";
     private String authorFilter = "";
     private String catalogQuery = "";
-    private final ArrayDeque<Bundle> catalogParents = new ArrayDeque<>();
+    private final CatalogHistory history = new CatalogHistory();
     private int restoreCatalogFirst = -1;
     private int restoreCatalogTop;
     private int restoreDiscoveryScroll = -1;
@@ -221,7 +205,6 @@ public final class MainActivity extends Activity {
     private ProgressBar progress;
     private BookAdapter adapter;
 
-
     @Override
     protected void attachBaseContext(Context base) {
         super.attachBaseContext(UiLanguage.wrap(base));
@@ -241,6 +224,9 @@ public final class MainActivity extends Activity {
         sourceRegistry = SourceRegistry.get(this);
         automaticIndex = AutomaticIndex.get(this);
         bookDetails = BookDetailsStore.get(this);
+        transfers = new BookTransfers(getCacheDir(), torrentFolder(), sourceRegistry, automaticIndex,
+                bookDetails, () -> post(this::refreshCatalogues));
+        annotations = new BookAnnotations(bookDetails, transfers, this::database);
         shelfScreen = new ShelfScreen(this, appearance, this::openFile, () -> goCatalog(null, 0, null, null, false));
         filterLanguage = preferences.getString("filter-language", "");
         filterGenre = preferences.getString("filter-genre", "");
@@ -251,8 +237,7 @@ public final class MainActivity extends Activity {
             discoveryQuery = state.getString("discoveryQuery", "");
             authorFilter = state.getString("author", "");
             catalogQuery = state.getString("catalogQuery", "");
-            ArrayList<Bundle> savedParents = state.getParcelableArrayList("catalogParents");
-            if (savedParents != null) catalogParents.addAll(savedParents);
+            history.restore(state);
             tab = state.getInt("tab", TAB_CATALOG);
             auxiliaryPage = state.getInt("auxiliaryPage");
             sourcesBack = state.getInt("sourcesBack");
@@ -336,7 +321,7 @@ public final class MainActivity extends Activity {
         restoringLibrary = true;
         automaticIndex.addListener(indexingChanged);
         showResults();
-        searches.execute(() -> {
+        workers.searches.execute(() -> {
             try {
                 String old = preferences.getString("database-v1-source", null);
                 if (old != null && old.matches("[a-f0-9]{40}")) {
@@ -392,7 +377,7 @@ public final class MainActivity extends Activity {
     private void refreshCatalogues() {
         updateIndexingLabel();
         int generation = ++catalogRefreshGeneration;
-        searches.execute(() -> {
+        workers.searches.execute(() -> {
             if (generation != catalogRefreshGeneration) return;
             List<IndexedSource> ready = new ArrayList<>();
             Set<String> keys = new LinkedHashSet<>();
@@ -429,7 +414,7 @@ public final class MainActivity extends Activity {
                 || (running != null && running.importingRatings)) return;
         List<CatalogSearch.Source> sources = allSearchSources();
         int generation = offlineRatingGeneration.incrementAndGet();
-        offlineRatingRequests.execute(() -> {
+        workers.offlineRatingRequests.execute(() -> {
             if (generation != offlineRatingGeneration.get()) return;
             OpenLibraryRatings data = OpenLibraryRatings.get(this);
             try {
@@ -481,7 +466,7 @@ public final class MainActivity extends Activity {
         state.putString("discoveryQuery", discoveryQuery);
         state.putString("author", authorFilter);
         state.putString("catalogQuery", catalogQuery);
-        state.putParcelableArrayList("catalogParents", new ArrayList<>(catalogParents));
+        history.save(state);
         state.putInt("tab", tab);
         state.putInt("auxiliaryPage", auxiliaryPage);
         state.putInt("sourcesBack", sourcesBack);
@@ -523,7 +508,7 @@ public final class MainActivity extends Activity {
     public void onBackPressed() {
         if (auxiliaryPage != 0) {
             closeAuxiliary();
-        } else if (tab == TAB_CATALOG && (!catalogParents.isEmpty() || !authorFilter.isEmpty())) {
+        } else if (tab == TAB_CATALOG && (history.hasParent() || !authorFilter.isEmpty())) {
             leaveAuthor();
         } else if (tab != TAB_CATALOG) {
             tab = TAB_CATALOG;
@@ -551,14 +536,8 @@ public final class MainActivity extends Activity {
         automaticIndex.removeListener(indexingChanged);
         BackgroundRatings.removeListener(backgroundRatingsChanged);
         main.removeCallbacks(searchDebounce);
-        if (searchPages != null) searchPages.cancel();
-        operations.shutdown();
-        searches.shutdownNow();
-        details.shutdownNow();
-        annotations.shutdownNow();
-        ratingRequests.shutdownNow();
-        offlineRatingRequests.shutdownNow();
-        onlineDiscoveryRequests.shutdownNow();
+        pager.reset(false);
+        workers.close();
         super.onDestroy();
     }
 
@@ -829,7 +808,7 @@ public final class MainActivity extends Activity {
             target.setOnClickListener(view -> {
                 if (destination == tab) return;
                 dismissKeyboard();
-                catalogParents.removeIf(parent -> parent.getInt("tab") != TAB_CATALOG);
+                history.keepTab(TAB_CATALOG);
                 restoreDiscoveryScroll = -1;
                 tab = destination;
                 updateBrowseControls();
@@ -933,7 +912,7 @@ public final class MainActivity extends Activity {
         addTop(body, publicShelves, 14);
         int type = discoveryMedia;
         Set<String> excluded = new LinkedHashSet<>(excludedGenres);
-        details.execute(() -> {
+        workers.details.execute(() -> {
             if (request != discoveryRequest) return;
             try {
                 List<DiscoveryShelves.Shelf> local = DiscoveryShelves.local(this, targets, type, excluded);
@@ -956,7 +935,7 @@ public final class MainActivity extends Activity {
                 });
             }
         });
-        onlineDiscoveryRequests.execute(() -> {
+        workers.onlineDiscoveryRequests.execute(() -> {
             if (request != discoveryRequest || Thread.currentThread().isInterrupted()) return;
             try {
                 List<DiscoveryShelves.Shelf> lists = DiscoveryShelves.online(this, targets, type, excluded,
@@ -1131,7 +1110,7 @@ public final class MainActivity extends Activity {
 
     private void goCatalog(String text, int media, String genre, Integer order, boolean focus) {
         dismissKeyboard();
-        if (tab == TAB_DISCOVER) catalogParents.addLast(catalogPosition());
+        if (tab == TAB_DISCOVER) rememberPosition();
         boolean broadenScope = tab == TAB_DISCOVER && scopeId != null;
         auxiliaryPage = 0;
         if (genre != null) filterGenre = genre;
@@ -1701,7 +1680,7 @@ public final class MainActivity extends Activity {
 
     private void resolveMagnet(SourceRegistry.Source target, String magnet, String title) {
         runIndexIntake(text(R.string.main_fetching_the_file_list_from_peers), task -> {
-            File staging = newOperationDirectory();
+            File staging = transfers.newOperationDirectory();
             try {
                 File result = new File(staging, "magnet.torrent");
                 MagnetMetadata.resolve(magnet, result);
@@ -1714,7 +1693,7 @@ public final class MainActivity extends Activity {
                 automaticIndex.retry(connected);
                 task.success(text(R.string.main_torrent_file_list_received), null);
             } finally {
-                deleteTree(staging);
+                BookTransfers.deleteTree(staging);
             }
         });
     }
@@ -1743,8 +1722,8 @@ public final class MainActivity extends Activity {
         sourceLabel.setText(authorPage ? text(R.string.main_books_by) + authorFilter
                 : !ready ? text(R.string.main_books_from_your_sources)
                 : (scoped == null ? "" : scoped.source.name + " · ") + UiCopy.catalogCount(catalogSize));
-        backToCatalog.setVisibility(authorPage || (ready && !catalogParents.isEmpty()) ? View.VISIBLE : View.GONE);
-        if (!catalogParents.isEmpty()) {
+        backToCatalog.setVisibility(authorPage || (ready && history.hasParent()) ? View.VISIBLE : View.GONE);
+        if (history.hasParent()) {
             backToCatalog.setText(text(R.string.main_back));
             backToCatalog.setContentDescription(text(R.string.main_back));
         } else {
@@ -1797,7 +1776,7 @@ public final class MainActivity extends Activity {
 
     private void showAuthor(String author) {
         if (catalogSize == 0 || author.equals(authorFilter)) return;
-        catalogParents.addLast(catalogPosition());
+        rememberPosition();
         tab = TAB_CATALOG;
         auxiliaryPage = 0;
         if (authorFilter.isEmpty()) catalogQuery = query;
@@ -1811,7 +1790,7 @@ public final class MainActivity extends Activity {
 
     private void leaveAuthor() {
         dismissKeyboard();
-        Bundle parent = catalogParents.pollLast();
+        Bundle parent = history.back();
         if (parent == null) {
             authorFilter = "";
             updateBrowseControls();
@@ -1855,24 +1834,19 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private Bundle catalogPosition() {
-        Bundle position = new Bundle();
-        position.putInt("tab", tab);
-        position.putString("author", authorFilter);
-        position.putString("catalogQuery", catalogQuery);
-        position.putString("query", query);
-        position.putString("scope", scopeId);
-        position.putString("language", filterLanguage);
-        position.putString("genre", filterGenre);
-        position.putStringArrayList("excluded", new ArrayList<>(excludedGenres));
-        position.putInt("sort", sortOrder);
-        position.putInt("media", mediaFilter);
-        position.putInt("first", restoreCatalogFirst >= 0 ? restoreCatalogFirst : list.getFirstVisiblePosition());
+    private void rememberPosition() {
+        history.push(tab, catalogQuery, scopeId, searchCriteria(sortOrder),
+                firstVisibleBook(), firstBookOffset(), collectionPane.getScrollY());
+    }
+
+    private int firstVisibleBook() {
+        return restoreCatalogFirst >= 0 ? restoreCatalogFirst : list.getFirstVisiblePosition();
+    }
+
+    private int firstBookOffset() {
+        if (restoreCatalogFirst >= 0) return restoreCatalogTop;
         View first = list.getChildAt(0);
-        position.putInt("top", restoreCatalogFirst >= 0 ? restoreCatalogTop
-                : first == null ? 0 : first.getTop() - list.getPaddingTop());
-        position.putInt("scroll", collectionPane.getScrollY());
-        return position;
+        return first == null ? 0 : first.getTop() - list.getPaddingTop();
     }
 
     private void dismissKeyboard() {
@@ -1890,7 +1864,7 @@ public final class MainActivity extends Activity {
         dismissKeyboard();
         List<CatalogSearch.Source> targets = searchSources();
         filtersButton.setEnabled(false);
-        searches.execute(() -> {
+        workers.searches.execute(() -> {
             try {
                 Set<String> languages = new LinkedHashSet<>();
                 Set<String> genres = new LinkedHashSet<>();
@@ -1919,14 +1893,14 @@ public final class MainActivity extends Activity {
         dismissKeyboard();
         List<CatalogSearch.Source> targets = searchSources();
         CatalogSearch.Query criteria = searchCriteria(CatalogDb.ORDER_RANDOM);
-        int generation = searchGeneration;
+        int generation = pager.generation();
         randomButton.setEnabled(false);
-        details.execute(() -> {
+        workers.details.execute(() -> {
             try {
                 CatalogSearch.Hit hit = CatalogSearch.random(targets, criteria);
                 post(() -> {
                     randomButton.setEnabled(running == null);
-                    if (generation != searchGeneration || running != null) return;
+                    if (generation != pager.generation() || running != null) return;
                     if (hit == null) showStatus(text(R.string.main_no_books_match_the_selected_filters), false, null);
                     else chooseDownload(hit);
                 });
@@ -1940,20 +1914,17 @@ public final class MainActivity extends Activity {
     }
 
     private void resetSearchPreservingPosition() {
-        Bundle position = catalogPosition();
+        int first = firstVisibleBook();
+        int top = firstBookOffset();
         resetSearch(false);
-        restoreCatalogFirst = position.getInt("first");
-        restoreCatalogTop = position.getInt("top");
+        restoreCatalogFirst = first;
+        restoreCatalogTop = top;
     }
 
     private void resetSearch(boolean delay) {
         restoreCatalogFirst = -1;
-        searchGeneration++;
         main.removeCallbacks(searchDebounce);
-        paging = false;
-        hasMore = catalogSize > 0;
-        if (searchPages != null) searchPages.cancel();
-        searchPages = null;
+        pager.reset(catalogSize > 0);
         books.clear();
         bookHits.clear();
         adapter.notifyDataSetChanged();
@@ -1967,53 +1938,32 @@ public final class MainActivity extends Activity {
     }
 
     private void loadPage() {
-        if (tab != TAB_CATALOG || auxiliaryPage != 0 || paging || !hasMore || isDestroyed()) return;
-        paging = true;
-        int generation = searchGeneration;
-        if (searchPages == null) {
+        if (tab != TAB_CATALOG || auxiliaryPage != 0 || isDestroyed()) return;
+        pager.next(() -> {
             CatalogSearch.Query criteria = searchCriteria(sortOrder);
             IndexedSource scoped = indexedSource(scopeId);
             BackgroundRatings.prioritize(this, criteria, scoped == null ? null : scoped.searchable.sourceKey);
-            searchPages = new CatalogSearch.Pages(searchSources(), criteria, bookDetails::isbn);
-        }
-        CatalogSearch.Pages pages = searchPages;
-        showResults();
-        searches.execute(() -> {
-            if (generation != searchGeneration) return;
-            try {
-                List<CatalogSearch.Hit> result = pages.next(PAGE_SIZE);
-                boolean more = pages.hasMore();
-                post(() -> {
-                    if (generation != searchGeneration) return;
-                    paging = false;
-                    hasMore = more;
-                    for (CatalogSearch.Hit hit : result) {
-                        books.add(hit.book);
-                        bookHits.put(hit.book, hit);
-                    }
-                    adapter.notifyDataSetChanged();
-                    showResults();
-                    if (restoreCatalogFirst >= 0) {
-                        if (books.size() <= restoreCatalogFirst && hasMore) {
-                            loadPage();
-                        } else {
-                            int first = Math.min(restoreCatalogFirst, books.size() - 1);
-                            if (first >= 0) list.setSelectionFromTop(first, restoreCatalogTop);
-                            restoreCatalogFirst = -1;
-                        }
-                    }
-                });
-            } catch (RuntimeException error) {
-                if (generation != searchGeneration) return;
-                Log.e("KnigoTorrent", "Catalog search", error);
-                post(() -> {
-                    if (generation != searchGeneration) return;
-                    paging = false;
-                    hasMore = false;
-                    showResults();
-                    if (running == null) showStatus(text(R.string.main_could_not_read_the_catalog), true, null);
-                });
+            return new CatalogSearch.Pages(searchSources(), criteria, bookDetails::isbn);
+        }, result -> {
+            for (CatalogSearch.Hit hit : result) {
+                books.add(hit.book);
+                bookHits.put(hit.book, hit);
             }
+            adapter.notifyDataSetChanged();
+            showResults();
+            if (restoreCatalogFirst >= 0) {
+                if (books.size() <= restoreCatalogFirst && pager.hasMore()) {
+                    loadPage();
+                } else {
+                    int first = Math.min(restoreCatalogFirst, books.size() - 1);
+                    if (first >= 0) list.setSelectionFromTop(first, restoreCatalogTop);
+                    restoreCatalogFirst = -1;
+                }
+            }
+        }, error -> {
+            Log.e("KnigoTorrent", "Catalog search", error);
+            showResults();
+            if (running == null) showStatus(text(R.string.main_could_not_read_the_catalog), true, null);
         });
     }
 
@@ -2036,7 +1986,7 @@ public final class MainActivity extends Activity {
         if (!empty) return;
         emptyAction(emptyPrimary, "", null);
         emptyAction(emptySecondary, "", null);
-        if (restoringLibrary || paging || (catalogSize > 0 && hasMore)) {
+        if (restoringLibrary || pager.hasMore()) {
             emptyTitle.setText(restoringLibrary ? text(R.string.main_opening_the_catalog) : text(R.string.main_searching_for_books));
             emptyDetail.setText("");
         } else if (catalogSize == 0) {
@@ -2100,7 +2050,7 @@ public final class MainActivity extends Activity {
     private void importBundle(Uri input, String mergeInto) {
         if (bookCard != null) bookCard.close();
         runIndexIntake(text(R.string.main_looking_for_libraries_in_the_file), task -> {
-            File staging = newOperationDirectory();
+            File staging = transfers.newOperationDirectory();
             try {
                 File bundle = new File(staging, "source");
                 copyDocument(input, bundle, TorrentCollectionImport.MAX_COLLECTION_BYTES);
@@ -2125,7 +2075,7 @@ public final class MainActivity extends Activity {
                     refreshCatalogues();
                 });
             } finally {
-                deleteTree(staging);
+                BookTransfers.deleteTree(staging);
             }
         });
     }
@@ -2144,10 +2094,10 @@ public final class MainActivity extends Activity {
     private void chooseLibraryIndex(TorrentLibrary opened) {
         library = opened;
         runIndexIntake(text(R.string.main_checking_available_indexes), task -> {
-            File staging = newOperationDirectory();
+            File staging = transfers.newOperationDirectory();
             try {
                 List<TorrentLibrary.Member> options = opened.indices(part ->
-                        ranges(task, part.file, part.meta, staging, text(R.string.main_disk_image_contents), true), true);
+                        transfers.ranges(task, part.file, part.meta, staging, text(R.string.main_disk_image_contents), true), true);
                 if (options.isEmpty()) {
                     task.success(text(R.string.main_there_is_no_inpx_file_in_this_torrent_you), () -> pick(PICK_INDEX));
                     return;
@@ -2162,7 +2112,7 @@ public final class MainActivity extends Activity {
                             });
                         }).setNegativeButton(text(R.string.main_cancel), null).show());
             } finally {
-                deleteTree(staging);
+                BookTransfers.deleteTree(staging);
             }
         });
     }
@@ -2192,7 +2142,7 @@ public final class MainActivity extends Activity {
         if (bookCard != null) bookCard.close();
         int request = ++cardRequest;
         List<CatalogSearch.Source> connected = allSearchSources();
-        details.execute(() -> {
+        workers.details.execute(() -> {
             if (request != cardRequest) return;
             try {
                 List<CatalogSearch.Hit> variants = CatalogSearch.variants(connected, hit, bookDetails::isbn);
@@ -2237,7 +2187,7 @@ public final class MainActivity extends Activity {
     private void loadSeriesChoices(CatalogSearch.Source seriesSource, Inpx.Book book,
                                    Consumer<BookCardDialog.WorkChoices> callback) {
         List<CatalogSearch.Source> connected = allSearchSources();
-        details.execute(() -> {
+        workers.details.execute(() -> {
             try {
                 List<CatalogSearch.Hit> variants = CatalogSearch.variants(connected, seriesSource, book, bookDetails::isbn);
                 if (variants.isEmpty()) {
@@ -2257,28 +2207,6 @@ public final class MainActivity extends Activity {
         SourceRegistry.Source entry = sourceRegistry.find(sourceId);
         if (entry != null) openTorrentLibrary(entry, () -> chooseLibraryIndex(library));
         else showStatus(text(R.string.main_this_book_s_source_has_been_removed), true, null);
-    }
-
-    private Map<String, TorrentLibrary> openWorkSources(List<CatalogSearch.Hit> variants) {
-        Map<String, TorrentLibrary> sources = new LinkedHashMap<>();
-        for (CatalogSearch.Hit candidate : variants) {
-            if (sources.containsKey(candidate.sourceId)) continue;
-            TorrentLibrary opened = null;
-            try {
-                opened = openDownloadSource(candidate);
-            } catch (IOException error) {
-                Log.w("KnigoTorrent", "Work variant metadata unavailable");
-            }
-            sources.put(candidate.sourceId, opened);
-        }
-        return sources;
-    }
-
-    private static Predicate<CatalogSearch.Hit> bookRoute(Map<String, TorrentLibrary> sources) {
-        return candidate -> {
-            TorrentLibrary source = sources.get(candidate.sourceId);
-            return source != null && source.hasBookRoute(candidate.book);
-        };
     }
 
     private BookCardDialog.WorkChoices workChoices(List<CatalogSearch.Source> connected,
@@ -2345,7 +2273,7 @@ public final class MainActivity extends Activity {
         for (CatalogSearch.Hit variant : variants) {
             String author = authorKey(variant.book.author);
             String displayTitle = variant.workIsCollection ? variant.book.title : variant.workTitle;
-            String title = CatalogDb.normalize(edition == null ? displayTitle : collectionFileTitle(edition));
+            String title = CatalogDb.normalize(edition == null ? displayTitle : BookTransfers.collectionFileTitle(edition));
             if (title.isEmpty() || author.isEmpty()) continue;
             identities.add(title + '\0' + author);
             if (edition == null && !variant.workIsCollection) {
@@ -2369,16 +2297,6 @@ public final class MainActivity extends Activity {
         String[] terms = CatalogDb.normalize(name).split(" +");
         java.util.Arrays.sort(terms);
         return String.join(" ", terms);
-    }
-
-    private TorrentLibrary openDownloadSource(CatalogSearch.Hit hit) throws IOException {
-        return openDownloadSource(hit.sourceId);
-    }
-
-    private TorrentLibrary openDownloadSource(String sourceId) throws IOException {
-        SourceRegistry.Source source = sourceRegistry.find(sourceId);
-        if (source == null) throw new IOException(text(R.string.main_this_book_s_source_has_been_removed));
-        return new TorrentLibrary(source, torrentFolder());
     }
 
     private void loadRatings() {
@@ -2423,7 +2341,7 @@ public final class MainActivity extends Activity {
                                        BiConsumer<CatalogDb.Rating, String> result) {
         if (isDestroyed()) return () -> {};
         Task task = new Task(null);
-        (fetch ? ratingRequests : details).execute(() -> {
+        (fetch ? workers.ratingRequests : workers.details).execute(() -> {
             task.enter();
             try {
                 if (task.cancelled) return;
@@ -2511,7 +2429,7 @@ public final class MainActivity extends Activity {
     }
 
     private void requestSeries(String key, Inpx.Book book, Consumer<SeriesOrder.Result> result) {
-        details.execute(() -> {
+        workers.details.execute(() -> {
             try {
                 List<Inpx.Book> all = new ArrayList<>();
                 List<Inpx.Book> page;
@@ -2551,7 +2469,7 @@ public final class MainActivity extends Activity {
     }
 
     private void saveBookNumber(String key, Inpx.Book book, BigDecimal number, Consumer<Boolean> result) {
-        details.execute(() -> {
+        workers.details.execute(() -> {
             try {
                 bookDetails.setManualNumber(key, book, number);
                 post(() -> result.accept(true));
@@ -2574,11 +2492,11 @@ public final class MainActivity extends Activity {
             result.accept(null, text(R.string.main_timed_out_while_loading_the_description));
         };
         main.postDelayed(task.timeout, ANNOTATION_DEADLINE_MILLIS);
-        annotations.execute(() -> {
+        workers.annotations.execute(() -> {
             task.enter();
             try {
                 TorrentRanges.checkInterrupted();
-                String value = findAnnotation(task, sourceId, key, book);
+                String value = annotations.find(task::update, sourceId, key, book);
                 post(() -> {
                     if (!task.cancelled) result.accept(value, null);
                 });
@@ -2603,189 +2521,6 @@ public final class MainActivity extends Activity {
         };
     }
 
-    private String findAnnotation(Task task, String sourceId, String key, Inpx.Book book) throws IOException {
-        String local = bookDetails.annotation(key, book);
-        if (local != null && !local.isEmpty()) return local;
-        BookDetailsStore.OnlineAnnotation cached = bookDetails.onlineAnnotation(key, book);
-        if (cached != null) return annotationWithSource(cached.text, cached.provider);
-
-        TorrentLibrary opened = null;
-        boolean convertible = BookMedia.convertible(book);
-        if (local == null && convertible) {
-            task.update(text(R.string.book_desc_reading));
-            try {
-                opened = openDownloadSource(sourceId);
-                Fb2Metadata metadata = readBookMetadata(opened, book, false,
-                        new TorrentRanges.ReadBudget(0, 850, 850));
-                TorrentRanges.checkInterrupted();
-                bookDetails.saveMetadata(key, book, metadata);
-                local = metadata.annotation;
-                if (local != null && !local.isEmpty()) return local;
-            } catch (IOException unavailable) {
-                TorrentRanges.checkInterrupted();
-            }
-        }
-
-        IOException serviceError = null;
-        String isbn = bookDetails.isbn(key, book);
-        if (BookRatings.blockedReason(book, isbn) == null) {
-            task.update(text(R.string.book_desc_searching));
-            BookMetadataHints hints = BookMetadataHints.forBook(book, isbn);
-            String address = hints.fantlabUrl;
-            if (address.isEmpty()) {
-                CatalogDb.Rating rating = database(key).rating(key, book);
-                if (rating != null && rating.score != null) address = rating.url;
-            }
-            try {
-                BookAnnotationProvider.Result found =
-                        BookAnnotationProvider.lookup(book, hints.titles, hints.authors, address);
-                TorrentRanges.checkInterrupted();
-                if (found != null) {
-                    bookDetails.saveOnlineAnnotation(key, book, found.text, found.source);
-                    return annotationWithSource(found.text, found.source);
-                }
-            } catch (IOException unavailable) {
-                TorrentRanges.checkInterrupted();
-                serviceError = unavailable;
-            }
-        }
-        if (convertible && local == null) {
-            task.update(text(R.string.book_desc_waiting));
-            if (opened == null) opened = openDownloadSource(sourceId);
-            Fb2Metadata metadata = readBookMetadata(opened, book, true,
-                    new TorrentRanges.ReadBudget(96L * 1024 * 1024, 12_000, 6_000));
-            TorrentRanges.checkInterrupted();
-            bookDetails.saveMetadata(key, book, metadata);
-            return metadata.annotation;
-        }
-        if (serviceError != null) throw new IOException(text(R.string.main_the_description_service_is_temporarily_unavailable), serviceError);
-        return "";
-    }
-
-    private static String annotationWithSource(String text, String source) {
-        return source == null || source.isEmpty() ? text : text + text(R.string.main_n_nsource) + source;
-    }
-
-    private Fb2Metadata readBookMetadata(TorrentLibrary opened, Inpx.Book book, boolean allowNetwork,
-                                         TorrentRanges.ReadBudget budget) throws IOException {
-        File staging = newOperationDirectory();
-        try {
-            File scratch = new File(staging, "engine");
-            makeDirectory(scratch);
-            File pieces = new File(getCacheDir(), "pieces");
-            TorrentLibrary.Ranges opener = part -> new TorrentRanges(part.file, part.meta, pieces,
-                    scratch, null, allowNetwork, null, budget);
-            List<TorrentLibrary.Member> direct = opened.direct(book.file, opener);
-            if (!direct.isEmpty()) {
-                TorrentLibrary.Member first = direct.get(0);
-                try (TorrentRanges data = opener.open(first.part); InputStream input = first.stream(data)) {
-                    return Fb2Metadata.read(input);
-                }
-            }
-            // A preview only uses known torrent paths and never resolves a magnet for a book.
-            List<TorrentLibrary.Member> candidates = opened.archives(book.archive, opener);
-            IOException missing = null;
-            boolean skippedRar = false;
-            boolean triedSupported = false;
-            for (TorrentLibrary.Member archive : candidates) {
-                budget.check();
-                if (unsupportedRar(archive)) {
-                    skippedRar = true;
-                    continue;
-                }
-                triedSupported = true;
-                try (TorrentRanges data = opener.open(archive.part)) {
-                    if (!rarArchive(archive)) {
-                        try (InputStream input = SparseZip.openEntry(archive.range(data), archive.size, book.file)) {
-                            return Fb2Metadata.read(input);
-                        }
-                    }
-                    File original = new File(staging, "annotation.fb2");
-                    try (OutputStream output = new FileOutputStream(original)) {
-                        extract(archive, data, book.file, new BoundedOutput(output));
-                    }
-                    try (InputStream input = new FileInputStream(original)) {
-                        return Fb2Metadata.read(input);
-                    }
-                } catch (SparseRar.EntryNotFoundException | SparseZip.EntryNotFoundException unavailable) {
-                    missing = unavailable;
-                } catch (IOException unavailable) {
-                    if (allowNetwork) throw unavailable;
-                    budget.check();
-                    missing = unavailable;
-                }
-            }
-            if (skippedRar && !triedSupported) throw new IOException(text(R.string.book_rar_description));
-            throw new IOException(text(R.string.main_no_description_is_available_from_the_connected_torrents_yet), missing);
-        } finally {
-            deleteTree(staging);
-        }
-    }
-
-    private List<TorrentLibrary.Member> findArchives(Task task, TorrentLibrary opened, Inpx.Book book, File staging)
-            throws IOException {
-        TorrentLibrary.Ranges opener = part -> ranges(task, part.file, part.meta, staging, text(R.string.main_contents), true);
-        List<TorrentLibrary.Member> entries = opened.archives(book.archive, opener);
-        if (entries.isEmpty()) {
-            SourceRegistry.Source current = sourceRegistry.find(opened.source.id);
-            if (current != null && !current.parts.equals(opened.source.parts)) {
-                entries = new TorrentLibrary(current, torrentFolder()).archives(book.archive, opener);
-            }
-            if (entries.isEmpty() && current != null && !current.magnets.isEmpty()) {
-                task.update(text(R.string.main_looking_for_an_add_on_to_this_library));
-                SourceRegistry.Source resolved = automaticIndex.resolveForArchive(current, book.archive);
-                if (!resolved.parts.equals(current.parts)) {
-                    entries = new TorrentLibrary(resolved, torrentFolder()).archives(book.archive, opener);
-                    post(this::refreshCatalogues);
-                }
-            }
-        }
-        if (entries.isEmpty()) {
-            throw new IOException(text(R.string.main_none_of_the_connected_torrents_for_this_library_contains));
-        }
-        return entries;
-    }
-
-    private void extractFromCandidates(Task task, List<TorrentLibrary.Member> candidates, String filename,
-                                       File staging, OutputStream output) throws IOException {
-        IOException notFound = null;
-        boolean skippedRar = false;
-        for (TorrentLibrary.Member archive : candidates) {
-            if (unsupportedRar(archive)) {
-                skippedRar = true;
-                continue;
-            }
-            try (TorrentRanges data = ranges(task, archive.part.file, archive.part.meta, staging, text(R.string.main_book_179), true)) {
-                extract(archive, data, filename, output);
-                return;
-            } catch (SparseRar.EntryNotFoundException missing) {
-                notFound = missing;
-            }
-        }
-        if (skippedRar) {
-            throw new IOException(text(R.string.main_some_sources_contain_rar_archives_use_the_build_with),
-                    notFound);
-        }
-        throw new IOException(text(R.string.main_the_book_was_not_found_in_any_archive_from), notFound);
-    }
-
-    private static boolean rarArchive(TorrentLibrary.Member archive) {
-        return BookMedia.extension(archive.path).equals("rar");
-    }
-
-    private static boolean unsupportedRar(TorrentLibrary.Member archive) {
-        return !SparseRar.isSupported() && rarArchive(archive);
-    }
-
-    private static void extract(TorrentLibrary.Member archive, TorrentRanges data, String filename,
-                                OutputStream output) throws IOException {
-        if (rarArchive(archive)) {
-            SparseRar.extract(archive.range(data), archive.size, filename, output);
-        } else {
-            SparseZip.extract(archive.range(data), archive.size, filename, output);
-        }
-    }
-
     private void cancelAnnotationTask() {
         if (annotationTask == null) return;
         annotationTask.cancel();
@@ -2795,69 +2530,23 @@ public final class MainActivity extends Activity {
     private void download(String sourceId, Inpx.Book book, Format format) {
         run(BookMedia.audio(book) ? text(R.string.main_preparing_audiobook) : text(R.string.main_preparing_book),
                 task -> {
-                    TorrentLibrary source = openDownloadSource(sourceId);
+                    TorrentLibrary source = transfers.openDownloadSource(sourceId);
                     String key = source.primary.meta.key;
                     String language = BookLanguages.key(book.language);
                     WorkIdentity work = WorkIdentity.of(key, book);
                     SeriesOrder.CollectionEdition edition =
                             SeriesOrder.confirmedCollection(book, bookDetails.isbn(key, book));
                     String title = edition == null
-                            ? editionTitle(book, key, language, work.collection ? book.title : work.title)
-                            : collectionFileTitle(edition);
+                            ? transfers.editionTitle(book, key, language, work.collection ? book.title : work.title)
+                            : BookTransfers.collectionFileTitle(edition);
                     downloadBook(task, source, book, format, title, language);
                 });
     }
 
     private void download(DownloadOptions.Choice choice, String language, SeriesOrder.CollectionEdition edition) {
-        run(edition == null ? text(R.string.main_preparing_download) : text(R.string.main_preparing_collection), task -> {
-            Map<String, TorrentLibrary> libraries = openWorkSources(choice.candidates);
-            List<CatalogSearch.Hit> candidates = choice.candidates;
-            if (candidates.size() > 1) {
-                boolean audio = BookMedia.audio(candidates.get(0).book);
-                for (DownloadOptions.Choice option : DownloadOptions.choices(candidates, audio, bookRoute(libraries))) {
-                    if (option.extension.equals(choice.extension)) {
-                        candidates = option.candidates;
-                        break;
-                    }
-                }
-            }
-            IOException failure = null;
-            for (int i = 0; i < candidates.size(); i++) {
-                TorrentRanges.checkInterrupted();
-                CatalogSearch.Hit hit = candidates.get(i);
-                if (i > 0) task.update(text(R.string.main_trying_another_source));
-                task.startDownloadAttempt(i + 1 < candidates.size());
-                try {
-                    TorrentLibrary opened = libraries.get(hit.sourceId);
-                    if (opened == null) opened = openDownloadSource(hit);
-                    String title = edition == null
-                            ? editionTitle(hit.book, hit.sourceKey, language,
-                                    hit.workIsCollection ? hit.book.title : hit.workTitle)
-                            : collectionFileTitle(edition);
-                    downloadBook(task, opened, hit.book, choice.operationFor(hit), title, language);
-                    return;
-                } catch (IOException unavailable) {
-                    if (task.cancelled || Thread.currentThread().isInterrupted()) throw unavailable;
-                    failure = unavailable;
-                }
-            }
-            if (choice.candidates.size() == 1 && failure != null) throw failure;
-            throw new IOException(text(R.string.main_could_not_download_this_format_in_the_selected_language), failure);
-        });
-    }
-
-    private static String collectionFileTitle(SeriesOrder.CollectionEdition edition) {
-        String span = edition.first == edition.last ? "книга " + edition.first
-                : "книги " + edition.first + "–" + edition.last;
-        return edition.title + " (сборник, " + span + ")";
-    }
-
-    private String editionTitle(Inpx.Book book, String sourceKey, String language, String fallback) {
-        if ("ru".equals(language)) {
-            String localized = SeriesOrder.localizedBookTitle(book, bookDetails.isbn(sourceKey, book));
-            if (!localized.isEmpty()) return localized;
-        }
-        return fallback;
+        run(edition == null ? text(R.string.main_preparing_download) : text(R.string.main_preparing_collection),
+                task -> transfers.download(task, choice, language, edition,
+                        (source, book, format, title) -> downloadBook(task, source, book, format, title, language)));
     }
 
     private void downloadBook(Task task, TorrentLibrary opened, Inpx.Book book, Format format,
@@ -2869,10 +2558,10 @@ public final class MainActivity extends Activity {
                 WorkIdentity.of(opened.primary.meta.key, book).key, book.genre);
         boolean fictionBook = BookMedia.convertible(book);
         boolean convert = format == Format.EPUB || format == Format.TXT;
-        File staging = newOperationDirectory();
+        File staging = transfers.newOperationDirectory();
         try {
             List<TorrentLibrary.Member> files = opened.direct(book.file,
-                    part -> ranges(task, part.file, part.meta, staging, text(R.string.main_contents), true));
+                    part -> transfers.ranges(task, part.file, part.meta, staging, text(R.string.main_contents), true));
             if (!files.isEmpty()) {
                 if (!fictionBook) {
                     saveDirect(task, title, files, staging);
@@ -2880,29 +2569,29 @@ public final class MainActivity extends Activity {
                 }
                 File original = new File(staging, "book.fb2");
                 TorrentLibrary.Member direct = files.get(0);
-                try (TorrentRanges data = ranges(task, direct.part.file, direct.part.meta, staging, text(R.string.main_book_179), true);
+                try (TorrentRanges data = transfers.ranges(task, direct.part.file, direct.part.meta, staging, text(R.string.main_book_179), true);
                      OutputStream output = new FileOutputStream(original)) {
-                    direct.copy(data, convert ? new BoundedOutput(output) : output);
+                    direct.copy(data, convert ? new BookTransfers.BoundedOutput(output) : output);
                 }
                 saveDownloadedFb2(task, original, title, language, format);
                 return;
             }
-            List<TorrentLibrary.Member> archives = findArchives(task, opened, book, staging);
+            List<TorrentLibrary.Member> archives = transfers.findArchives(task, opened, book, staging);
             if (!fictionBook) {
                 String extension = BookMedia.extension(book.file);
                 String name = exportName(title, extension);
                 String mime = BookMedia.mime(extension);
                 saveOriginal(task, name, mime, mime.startsWith("audio/") ? "Аудиокниги" : "",
-                        output -> extractFromCandidates(task, archives, book.file, staging, output));
+                        output -> transfers.extractFromCandidates(task, archives, book.file, staging, output));
             } else {
                 File fb2 = new File(staging, "book.fb2");
                 try (OutputStream out = new FileOutputStream(fb2)) {
-                    extractFromCandidates(task, archives, book.file, staging, convert ? new BoundedOutput(out) : out);
+                    transfers.extractFromCandidates(task, archives, book.file, staging, convert ? new BookTransfers.BoundedOutput(out) : out);
                 }
                 saveDownloadedFb2(task, fb2, title, language, format);
             }
         } finally {
-            deleteTree(staging);
+            BookTransfers.deleteTree(staging);
         }
     }
 
@@ -2942,7 +2631,7 @@ public final class MainActivity extends Activity {
         if (files.size() == 1) {
             TorrentLibrary.Member single = files.get(0);
             String mime = BookMedia.mime(BookMedia.extension(single.path));
-            try (TorrentRanges data = ranges(task, single.part.file, single.part.meta, staging, text(R.string.main_book_179), true)) {
+            try (TorrentRanges data = transfers.ranges(task, single.part.file, single.part.meta, staging, text(R.string.main_book_179), true)) {
                 saveOriginal(task, exportName(title, BookMedia.extension(single.name())), mime,
                         mime.startsWith("audio/") ? "Аудиокниги" : "", output -> single.copy(data, output));
             }
@@ -2954,7 +2643,7 @@ public final class MainActivity extends Activity {
         TorrentLibrary.Member first = files.get(0);
         String folder = "Аудиокниги/" + filename(title);
         List<Uri> saved = new ArrayList<>();
-        try (TorrentRanges data = ranges(task, first.part.file, first.part.meta, staging, text(R.string.book_audio_book), true)) {
+        try (TorrentRanges data = transfers.ranges(task, first.part.file, first.part.meta, staging, text(R.string.book_audio_book), true)) {
             int index = 0;
             for (TorrentLibrary.Member member : files) {
                 TorrentRanges.checkInterrupted();
@@ -3029,7 +2718,7 @@ public final class MainActivity extends Activity {
                     run(text(R.string.main_reading_fb2), task -> {
                         File file = File.createTempFile("local-", ".fb2", getCacheDir());
                         try {
-                            copyDocument(input, file, MAX_FB2_BYTES);
+                            copyDocument(input, file, BookTransfers.MAX_FB2_BYTES);
                             saveBook(task, file, documentName(input), format);
                         } finally {
                             file.delete();
@@ -3038,18 +2727,6 @@ public final class MainActivity extends Activity {
                 })
                 .setNegativeButton(text(R.string.main_cancel), null)
                 .show();
-    }
-
-    private TorrentRanges ranges(Task task, File file, TorrentMeta meta, File staging, String label,
-                                 boolean allowNetwork) throws IOException {
-        File engine = new File(staging, "engine");
-        makeDirectory(engine);
-        return new TorrentRanges(file, meta, new File(getCacheDir(), "pieces"), engine,
-                (piece, received, size, peers) -> {
-                    TorrentRanges.checkInterrupted();
-                    task.checkDownloadProgress(meta.key, piece, received);
-                    if (task.previewProgress == null) task.transfer(label + text(R.string.main_downloading));
-                }, allowNetwork);
     }
 
     private void saveBook(Task task, File original, String title, Format format) throws IOException {
@@ -3247,7 +2924,7 @@ public final class MainActivity extends Activity {
 
     private static void copy(File from, OutputStream to) throws IOException {
         try (InputStream input = new FileInputStream(from)) {
-            copy(input, to, MAX_FB2_BYTES);
+            copy(input, to, BookTransfers.MAX_FB2_BYTES);
         }
     }
 
@@ -3286,7 +2963,7 @@ public final class MainActivity extends Activity {
         randomButton.setEnabled(false);
         ratingsButton.setEnabled(false);
         showStatus(initial, false, text(R.string.main_cancel));
-        operations.execute(() -> {
+        workers.operations.execute(() -> {
             task.enter();
             try {
                 if (task.cancelled) throw new InterruptedIOException();
@@ -3358,19 +3035,13 @@ public final class MainActivity extends Activity {
         return message.replaceAll("(?i)(?:https?|udp)://\\S+", text(R.string.main_tracker_address));
     }
 
-    private final class Task {
+    private final class Task extends BookTransfers.Progress {
         private final Consumer<String> previewProgress;
         private CoverIdentity cover;
         private Thread thread;
         private Runnable timeout;
-        volatile boolean cancelled;
         private long nextTransferUpdate;
-        private boolean tryOtherSource;
         boolean importingRatings;
-        private String transferSource;
-        private long transferPiece = -1;
-        private int transferReceived;
-        private long transferLastData;
         String message = text(R.string.main_done);
         Runnable after;
 
@@ -3393,7 +3064,8 @@ public final class MainActivity extends Activity {
             if (thread != null) thread.interrupt();
         }
 
-        void transfer(String text) {
+        @Override void transfer(String text) {
+            if (previewProgress != null) return;
             long now = android.os.SystemClock.elapsedRealtime();
             if (now >= nextTransferUpdate) {
                 nextTransferUpdate = now + 350;
@@ -3401,31 +3073,7 @@ public final class MainActivity extends Activity {
             }
         }
 
-        void startDownloadAttempt(boolean hasAlternatives) {
-            tryOtherSource = hasAlternatives;
-            transferSource = null;
-            transferPiece = -1;
-            transferReceived = 0;
-            transferLastData = android.os.SystemClock.elapsedRealtime();
-        }
-
-        void checkDownloadProgress(String sourceKey, long piece, int received) throws IOException {
-            if (!tryOtherSource) return;
-            long elapsed = android.os.SystemClock.elapsedRealtime();
-            if (piece != transferPiece || !sourceKey.equals(transferSource)) {
-                if (transferPiece != -1) transferLastData = elapsed;
-                transferSource = sourceKey;
-                transferPiece = piece;
-                transferReceived = 0;
-            }
-            if (received > transferReceived) {
-                transferReceived = received;
-                transferLastData = elapsed;
-            }
-            if (elapsed - transferLastData >= 25_000) throw new IOException(text(R.string.main_the_source_is_not_sending_data_yet));
-        }
-
-        void update(String text) {
+        @Override void update(String text) {
             post(() -> {
                 if (cancelled) return;
                 if (previewProgress != null) previewProgress.accept(text);
@@ -3437,24 +3085,6 @@ public final class MainActivity extends Activity {
             message = text;
             after = action;
         }
-    }
-
-    private File newOperationDirectory() throws IOException {
-        return Files.createTempDirectory(getCacheDir().toPath(), "operation-").toFile();
-    }
-
-    private static void makeDirectory(File directory) throws IOException {
-        if (!directory.isDirectory() && !directory.mkdirs()) {
-            throw new IOException(text(R.string.main_could_not_prepare_the_app_folder));
-        }
-    }
-
-    private static void deleteTree(File file) {
-        if (file.isDirectory()) {
-            File[] children = file.listFiles();
-            if (children != null) for (File child : children) deleteTree(child);
-        }
-        file.delete();
     }
 
     private static String filename(String title) {
@@ -3727,31 +3357,6 @@ public final class MainActivity extends Activity {
         Format(String extension, String mime) {
             this.extension = extension;
             this.mime = mime;
-        }
-    }
-
-    private static final class BoundedOutput extends OutputStream {
-        private final OutputStream output;
-        private long count;
-
-        BoundedOutput(OutputStream output) {
-            this.output = output;
-        }
-
-        private void advance(int size) throws IOException {
-            TorrentRanges.checkInterrupted();
-            count += size;
-            if (count > MAX_FB2_BYTES) throw new IOException(text(R.string.main_the_book_exceeds_the_size_limit));
-        }
-
-        @Override public void write(int value) throws IOException {
-            advance(1);
-            output.write(value);
-        }
-
-        @Override public void write(byte[] data, int offset, int length) throws IOException {
-            advance(length);
-            output.write(data, offset, length);
         }
     }
 }

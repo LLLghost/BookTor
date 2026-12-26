@@ -2,6 +2,7 @@ package ru.knigotor;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.Intent;
 import android.os.Looper;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -28,6 +29,7 @@ import ru.knigotor.core.OpdsClient;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
 
 @RunWith(RobolectricTestRunner.class)
@@ -126,6 +128,26 @@ public class NavigationHierarchyTest {
             activity.onBackPressed();
             assertEquals(1, get(activity, "tab"));
             assertEquals("Earlier catalog query", search.getText().toString());
+        }
+    }
+
+    @Test
+    public void publicHttpCatalogWaitsForConsentAndCancelClosesIt() throws Exception {
+        SourceRegistry registry = SourceRegistry.get(RuntimeEnvironment.getApplication());
+        SourceRegistry.Source source = registry.addOpds("Public", "http://books.example/opds", "", "");
+        Intent intent = new Intent(RuntimeEnvironment.getApplication(), OpdsActivity.class)
+                .putExtra(OpdsActivity.EXTRA_SOURCE_ID, source.id);
+        try (ActivityController<OpdsActivity> controller = Robolectric.buildActivity(OpdsActivity.class, intent).setup()) {
+            OpdsActivity activity = controller.get();
+            Dialog consent = (Dialog) get(activity, "httpConsent");
+            assertTrue(consent.isShowing());
+            assertNull(get(activity, "working"));
+            assertNull(get(activity, "startUri"));
+            consent.cancel();
+            shadowOf(Looper.getMainLooper()).idle();
+            assertTrue(activity.isFinishing());
+        } finally {
+            registry.disconnect(source.id);
         }
     }
 

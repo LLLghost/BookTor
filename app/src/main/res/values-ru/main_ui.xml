@@ -164,7 +164,6 @@
     <string name="main_looking_for_an_add_on_to_this_library">Ищу дополнение к библиотеке…</string>
     <string name="main_none_of_the_connected_torrents_for_this_library_contains">В подключённых раздачах этой библиотеки нет архива выбранной книги.</string>
     <string name="main_book_179">Книга</string>
-    <string name="main_some_sources_contain_rar_archives_use_the_build_with">Среди источников есть RAR. Чтобы проверить такие архивы, нужна сборка с поддержкой RAR.</string>
     <string name="main_the_book_was_not_found_in_any_archive_from">Книга не найдена ни в одном из архивов источника.</string>
     <string name="main_preparing_audiobook">Готовлю аудиокнигу…</string>
     <string name="main_preparing_book">Готовлю книгу…</string>

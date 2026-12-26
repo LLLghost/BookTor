@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="opds_http_title">Каталог без шифрования</string>
+    <string name="opds_http_warning">Посторонние в сети могут читать и изменять запросы и загрузки. Если возможно, используйте HTTPS. Разрешить HTTP для этого сервера до выхода из каталога?</string>
+    <string name="opds_http_continue">Разрешить HTTP</string>
+    <string name="opds_http_blocked">Небезопасный переход по HTTP заблокирован.</string>
     <string name="opds_address_invalid">Некорректный адрес OPDS-каталога.</string>
     <string name="opds_audiobook">Аудиокнига</string>
     <string name="opds_auth_failed">Каталог не разрешил доступ. Проверь логин и пароль.</string>

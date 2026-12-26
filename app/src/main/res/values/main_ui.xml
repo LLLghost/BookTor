@@ -164,7 +164,6 @@
     <string name="main_looking_for_an_add_on_to_this_library">Looking for an add-on to this library…</string>
     <string name="main_none_of_the_connected_torrents_for_this_library_contains">None of the connected torrents for this library contains the archive for this book.</string>
     <string name="main_book_179">Book</string>
-    <string name="main_some_sources_contain_rar_archives_use_the_build_with">Some sources contain RAR archives. Use the build with RAR support to check them.</string>
     <string name="main_the_book_was_not_found_in_any_archive_from">The book was not found in any archive from this source.</string>
     <string name="main_preparing_audiobook">Preparing audiobook…</string>
     <string name="main_preparing_book">Preparing book…</string>

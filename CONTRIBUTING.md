@@ -5,25 +5,30 @@
 Начните с [сборки чистого клона](README.ru.md#сборка). Для обычных изменений запускайте:
 
 ```sh
-./gradlew assembleOpenSourceDebug testOpenSourceDebugUnitTest
-```
-
-Если затронуты архивы или зависимости, повторите проверку сборки с поддержкой RAR:
-
-```sh
-./gradlew assembleRarDebug testRarDebugUnitTest
+./gradlew assembleDebug testDebugUnitTest
+python3 -m unittest discover -s scripts
 ```
 
 Те же проверки выполняет [Android CI](.github/workflows/android.yml). Автоматический артефакт CI отладочный, его не следует выдавать за подписанный выпуск. Тест `OfflineCatalogPipelineTest` строит минимальный ZIP/INPX во время запуска и проверяет импорт, поиск и извлечение вымышленной книги без сети и пиров.
 
 Для Windows замените `./gradlew` на `gradlew.bat`. Для сетевых и файловых тестов используйте локальные или синтетические данные. Не добавляйте настоящие книги, торрент-файлы, magnet-ссылки, OPDS-пароли, логи с приватными адресами и ключи подписи. Тестовые тексты и названия придумывайте самостоятельно.
 
+### Импорт двух библиотек
+
+`BookTrackerBundleTest` по умолчанию создаёт тестовый ZIP с двумя библиотеками. Для проверки локального комплекта Флибусты и Либрусека за ноябрь 2026 года укажите абсолютный путь к ZIP. Используйте `--rerun`, чтобы Gradle повторил тест после смены файла.
+
+```sh
+BOOKTOR_TEST_BUNDLE=/path/to/Booktor-Flibusta-Librusec.zip ./gradlew :app:testDebugUnitTest --rerun --tests '*BookTrackerBundleTest'
+```
+
+Тест проверяет повторный импорт, сохранение источников, приоритет полных индексов и поиск по синтетическим записям INPX. Подключение к пирам не требуется. Храните исходный ZIP вне репозитория.
+
 ## Карта проекта
 
 - `app/src/main/java/ru/knigotor/MainActivity.java` и `BookCardDialog.java`: каталог, карточка книги и действия пользователя.
 - `CatalogDb.java`, `CatalogSearch.java`, `SourceRegistry.java`: локальная база, поиск и сохранённые источники.
+- `BookTransfers.java` отвечает за выбор источников, повторные попытки и чтение архивов. `CatalogPager.java` управляет страницами поиска, `CatalogHistory.java` хранит историю переходов, `BookAnnotations.java` загружает описания, а `CatalogWorkers.java` — очередями фоновых задач.
 - `app/src/main/java/ru/knigotor/core/`: INPX, форматы архивов, чтение торрент-блоков, OPDS и FB2. Изменения парсеров лучше покрывать небольшими автономными тестами.
-- `app/src/openSource/` и `app/src/rar/`: различия между вариантами сборки.
 - `app/src/test/`: тесты, выполняемые на JVM.
 
 ## Issues и pull requests

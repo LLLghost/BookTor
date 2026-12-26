@@ -1052,7 +1052,7 @@ final class BookCardDialog {
             boolean cancelled = text(R.string.book_description_cancelled).equals(error);
             String empty = !retry ? text(R.string.book_description_not_found)
                     : cancelled ? text(R.string.book_description_cancelled)
-                    : text(R.string.book_rar_description).equals(error) ? text(R.string.book_rar_description) : text(R.string.book_description_error);
+                    : text(R.string.book_description_error);
             annotationText.setText(present ? value : empty);
             annotationAction.setVisibility(retry ? View.VISIBLE : View.GONE);
             if (retry) {
