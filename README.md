@@ -1,5 +1,7 @@
 # Booktor
 
+[Local Flibusta and Librusec test instructions (Russian)](local-check/README.md)
+
 [Читать по-русски](README.ru.md)
 
 Booktor is an Android app for browsing book catalogs and downloading individual books from BitTorrent archives. If a torrent includes an INPX index, Booktor can build a local catalog and fetch only the torrent pieces needed for the selected book instead of downloading the entire archive. It also supports OPDS catalogs.
@@ -27,7 +29,7 @@ In **Settings → Book ratings**, download a ratings pack or let Booktor update 
 - Android 8.0+ (API 26) on **ARM64** or **x86-64**. On Android 8–9, you select the destination for a single file when saving it. Saving a multi-file audiobook requires Android 10 or later.
 - Booktor supports ZIP/ZIP64, ISO 9660/Joliet, OPDS 1.2/2.0 and single-volume, unencrypted RAR4 archives. RAR5, multi-volume RAR, and encrypted RAR are not supported.
 - You can search imported torrent catalogs offline. Downloading a book that is not cached requires available peers. BitTorrent transfers whole pieces, so the transfer size can exceed the book size.
-- Booktor does not include books, catalogs, torrent files, or magnet links. Add only sources and materials you are allowed to use.
+- The APK does not include books, catalogs, torrent files, or magnet links. Add only sources and materials you are allowed to use.
 - Online metadata lookup uses FantLab and Open Library. For details about network requests and OPDS authentication, see the [privacy notes (Russian)](SECURITY.md#приватность).
 
 ## Build from source
