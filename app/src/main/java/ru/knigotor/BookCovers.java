@@ -1,5 +1,8 @@
 package ru.knigotor;
 
+import ru.knigotor.core.Inpx;
+import ru.knigotor.core.SeriesOrder;
+
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -81,20 +84,26 @@ final class BookCovers {
 
         private Discovery() {}
 
-        Request load(String title, String author, String language, Callback callback) {
-            return load(title, author, language, Collections.emptyList(), Collections.emptyList(), callback);
+        Request load(Inpx.Book book, Callback callback) {
+            return loadBook(book, null, this, callback);
         }
+    }
 
-        Request load(String title, String author, String language, List<String> titleAliases,
-                     List<String> authorAliases, Callback callback) {
-            return load(title, author, language, titleAliases, authorAliases, "", callback);
-        }
+    // Different catalog spellings of a confirmed omnibus share artwork. Keep the
+    // collection qualifier so the first standalone story cannot inherit its cover.
+    static String coverTitle(Inpx.Book book, String isbn) {
+        SeriesOrder.CollectionEdition edition = SeriesOrder.confirmedCollection(book, isbn);
+        if (edition != null) return edition.title + " [сборник]";
+        WorkIdentity identity = WorkIdentity.of("", book);
+        return identity.collection ? book.title : identity.title;
+    }
 
-        Request load(String title, String author, String language, List<String> titleAliases,
-                     List<String> authorAliases, String verifiedFantlabWorkUrl, Callback callback) {
-            return BookCovers.this.load(new Query(title, author, null, language, titleAliases, authorAliases,
-                    verifiedFantlabWorkUrl), true, this, callback);
-        }
+    Request loadBook(Inpx.Book book, String isbn, Discovery previews, Callback callback) {
+        BookMetadataHints hints = BookMetadataHints.forBook(book, isbn);
+        String title = coverTitle(book, isbn);
+        Query query = new Query(title, book.author, isbn, book.language, hints.titles,
+                hints.authors, hints.fantlabUrl);
+        return load(query, true, previews, callback, title.equals(book.title) ? null : book.title);
     }
 
     private static final String PREFERENCES = "book-covers";
@@ -169,14 +178,15 @@ final class BookCovers {
     Request load(String title, String author, String isbn, String language, List<String> titleAliases,
                  List<String> authorAliases, String verifiedFantlabWorkUrl, boolean allowNetwork, Callback callback) {
         return load(new Query(title, author, isbn, language, titleAliases, authorAliases, verifiedFantlabWorkUrl),
-                allowNetwork, null, callback);
+                allowNetwork, null, callback, null);
     }
 
     Discovery discovery() {
         return new Discovery();
     }
 
-    private Request load(Query query, boolean allowNetwork, Discovery discovery, Callback callback) {
+    private Request load(Query query, boolean allowNetwork, Discovery discovery, Callback callback,
+                         String originalTitle) {
         String workKey = query.workKey();
         String key = !query.isbn.isEmpty() ? digest("isbn\n" + query.isbn)
                 : query.originalIsbn.isEmpty() ? workKey : digest("isbn\n" + query.originalIsbn);
@@ -188,7 +198,29 @@ final class BookCovers {
         }
         String lookupKey = query.lookupKey(key);
         request.runOn(cacheWorker, () -> {
+            String foundKey = key;
             Bitmap cover = cached(key);
+            if (cover == null && originalTitle != null) {
+                String original = query.workKey(normalize(originalTitle));
+                if (original != null && !original.equals(workKey)) {
+                    foundKey = original;
+                    cover = cached(original);
+                }
+            }
+            if (cover != null && workKey != null && !foundKey.equals(workKey)) {
+                // Older versions could cache the image only by ISBN or by the unedited catalog title.
+                memory.put(workKey, cover);
+                File from = new File(directory, foundKey + ".cover");
+                if (!new File(directory, workKey + ".cover").isFile() && from.isFile()
+                        && from.length() <= MAX_IMAGE_BYTES) {
+                    try {
+                        writeCache(workKey + ".cover", Files.readAllBytes(from.toPath()));
+                    } catch (IOException ignored) {
+                        // A concurrent cache eviction leaves the in-memory copy available.
+                    }
+                }
+            }
+            if (cover == null && discovery != null && alternate != null) cover = cached(alternate);
             if (cover != null || !allowNetwork || !enabled(app) || missing(lookupKey)) {
                 reply(request, callback, cover != null || alternate == null ? cover : cached(alternate));
                 return;
@@ -649,6 +681,10 @@ final class BookCovers {
         }
 
         String workKey() {
+            return workKey(titleKey);
+        }
+
+        String workKey(String titleKey) {
             return titleKey.isEmpty() || authorKeys.isEmpty() ? null
                     : digest("book\n" + language + "\n" + titleKey + "\n" + String.join("\n", authorKeys));
         }

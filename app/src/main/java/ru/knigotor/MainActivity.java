@@ -161,6 +161,7 @@ public final class MainActivity extends Activity {
     private boolean pendingAppearanceChange;
     private boolean pendingLaunchTorrent;
     private BookCardDialog bookCard;
+    private AlertDialog discoveryList;
     private Dialog sourcePicker;
     private SourcesScreen sourcesScreen;
     private ShelfScreen shelfScreen;
@@ -528,6 +529,7 @@ public final class MainActivity extends Activity {
             root.getViewTreeObserver().removeOnGlobalLayoutListener(legacyInsets);
         }
         if (bookCard != null) bookCard.close();
+        if (discoveryList != null) discoveryList.dismiss();
         if (sourcePicker != null) sourcePicker.dismiss();
         cancelDiscoveryCovers();
         shelfScreen.close();
@@ -674,6 +676,7 @@ public final class MainActivity extends Activity {
         list.setItemsCanFocus(false);
         list.setPadding(dp(20), dp(5), dp(20), dp(8));
         list.setClipToPadding(false);
+        catalogPreviews = BookCovers.get(this).discovery();
         adapter = new BookAdapter();
         list.setAdapter(adapter);
         list.setOnItemClickListener((parent, view, position, id) -> {
@@ -847,6 +850,7 @@ public final class MainActivity extends Activity {
     private void showDiscovery() {
         cancelDiscoveryCovers();
         int request = ++discoveryRequest;
+        BookCovers.Discovery previews = BookCovers.get(this).discovery();
         boolean restoreFocus = discoveryInput != null && discoveryInput.hasFocus();
         LinearLayout body = collectionBody();
         List<CatalogSearch.Source> targets = allSearchSources();
@@ -908,6 +912,8 @@ public final class MainActivity extends Activity {
         addTop(body, modes, 12);
         LinearLayout shelves = vertical();
         addTop(body, shelves, 14);
+        TextView loading = label(text(R.string.main_loading_recommendations), 14, appearance.muted, false);
+        shelves.addView(loading);
         LinearLayout publicShelves = vertical();
         addTop(body, publicShelves, 14);
         int type = discoveryMedia;
@@ -921,14 +927,16 @@ public final class MainActivity extends Activity {
                 post(() -> {
                     if (tab != TAB_DISCOVER || auxiliaryPage != 0 || request != discoveryRequest
                             || body.getParent() != collectionPane) return;
+                    shelves.removeView(loading);
                     if (fallback != null) drawDiscovery(shelves, fallback);
-                    else for (DiscoveryShelves.Shelf shelf : local) addNamedDiscoveryShelf(shelves, shelf);
+                    else for (DiscoveryShelves.Shelf shelf : local) addNamedDiscoveryShelf(shelves, shelf, previews);
                     restoreDiscoveryScroll();
                 });
             } catch (RuntimeException error) {
                 Log.w("KnigoTorrent", "Discovery", error);
                 post(() -> {
                     if (request != discoveryRequest || body.getParent() != collectionPane) return;
+                    shelves.removeView(loading);
                     addTop(shelves, label(text(R.string.main_could_not_load_recommendations_you_can_still_use_the),
                             14, appearance.muted, false), 8);
                     restoreDiscoveryScroll();
@@ -945,7 +953,7 @@ public final class MainActivity extends Activity {
                             || body.getParent() != collectionPane) return;
                     if (!lists.isEmpty()) addTop(publicShelves, label(text(R.string.disc_online),
                             24, appearance.ink, true), 6);
-                    for (DiscoveryShelves.Shelf shelf : lists) addNamedDiscoveryShelf(publicShelves, shelf);
+                    for (DiscoveryShelves.Shelf shelf : lists) addNamedDiscoveryShelf(publicShelves, shelf, previews);
                 });
             } catch (RuntimeException unavailable) {
                 Log.w("Booktor", "Public reading lists unavailable", unavailable);
@@ -953,11 +961,11 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void addNamedDiscoveryShelf(LinearLayout body, DiscoveryShelves.Shelf shelf) {
+    private void addNamedDiscoveryShelf(LinearLayout body, DiscoveryShelves.Shelf shelf, BookCovers.Discovery previews) {
         String title = text(shelf.title);
         if (!shelf.source.isEmpty()) addTop(body, label(shelf.source, 12, appearance.muted, false), 10);
         addDiscoveryShelf(body, title, shelf.books.subList(0, Math.min(8, shelf.books.size())),
-                () -> showNamedDiscoveryShelf(title, shelf.books), null);
+                () -> showNamedDiscoveryShelf(title, shelf.books), previews);
     }
 
     private void showNamedDiscoveryShelf(String title, List<CatalogSearch.Hit> books) {
@@ -968,13 +976,17 @@ public final class MainActivity extends Activity {
         }
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle(title).setItems(labels, null)
                 .setNegativeButton(text(R.string.main_close), null).show();
+        discoveryList = dialog;
+        dialog.setOnDismissListener(ignored -> {
+            if (discoveryList == dialog) discoveryList = null;
+        });
         // Keep the collection open under the book card so Back returns to the same list.
         dialog.getListView().setOnItemClickListener((parent, row, position, id) -> chooseDownload(books.get(position)));
     }
 
     private void drawDiscovery(LinearLayout body, DiscoveryCatalog.Snapshot result) {
         BookCovers.Discovery covers = BookCovers.get(this).discovery();
-        if (result.featured != null && result.featured.rating != null && result.featured.rating.score != null) {
+        if (result.featured != null) {
             body.addView(discoveryFeature(result.featured, covers));
         }
         if (!result.genres.isEmpty()) {
@@ -989,7 +1001,10 @@ public final class MainActivity extends Activity {
         addDiscoveryShelf(body, text(R.string.main_top_rated), result.highlyRated, discoveryMedia, CatalogDb.ORDER_RATING, covers);
         addDiscoveryShelf(body, text(R.string.main_audiobooks), result.audio, 2, CatalogDb.ORDER_DEFAULT,
                 result.highlyRated.isEmpty() ? covers : null);
-        if (result.genres.isEmpty() && result.highlyRated.isEmpty() && result.audio.isEmpty()) {
+        addDiscoveryShelf(body, text(R.string.main_discover_books_from_your_libraries), result.more,
+                () -> showNamedDiscoveryShelf(text(R.string.main_discover_books_from_your_libraries), result.more), covers);
+        if (result.featured == null && result.more.isEmpty() && result.genres.isEmpty()
+                && result.highlyRated.isEmpty() && result.audio.isEmpty()) {
             TextView empty = label(text(R.string.main_try_searching_the_catalog_for_more_books), 14, appearance.muted, false);
             addTop(body, empty, 4);
         }
@@ -1082,7 +1097,7 @@ public final class MainActivity extends Activity {
 
     private ImageView discoveryCover(CatalogSearch.Hit hit, BookCovers.Discovery online, int padding) {
         ImageView cover = coverPlaceholder(padding);
-        String title = hit.workIsCollection ? hit.book.title : hit.workTitle;
+        String title = BookCovers.coverTitle(hit.book, null);
         BookCovers.Callback loaded = bitmap -> {
             if (bitmap == null) return;
             cover.setPadding(0, 0, 0, 0);
@@ -1092,7 +1107,7 @@ public final class MainActivity extends Activity {
         };
         BookCovers.Request request = online == null
                 ? BookCovers.get(this).load(title, hit.book.author, null, hit.book.language, false, loaded)
-                : online.load(title, hit.book.author, hit.book.language, loaded);
+                : online.load(hit.book, loaded);
         discoveryCovers.add(request);
         return cover;
     }
@@ -1110,10 +1125,17 @@ public final class MainActivity extends Activity {
 
     private void goCatalog(String text, int media, String genre, Integer order, boolean focus) {
         dismissKeyboard();
+        if (discoveryList != null) discoveryList.dismiss();
         if (tab == TAB_DISCOVER) rememberPosition();
         boolean broadenScope = tab == TAB_DISCOVER && scopeId != null;
         auxiliaryPage = 0;
-        if (genre != null) filterGenre = genre;
+        if (genre != null) {
+            filterGenre = genre;
+            if (excludedGenres.contains(genre)) {
+                excludedGenres = new LinkedHashSet<>(excludedGenres);
+                excludedGenres.remove(genre);
+            }
+        }
         if (order != null) sortOrder = order;
         mediaFilter = media;
         if (text != null) {
@@ -1774,6 +1796,11 @@ public final class MainActivity extends Activity {
         resetSearch(false);
     }
 
+    void showGenre(String code) {
+        if (tab != TAB_DISCOVER) rememberPosition();
+        goCatalog("", 0, code, CatalogDb.ORDER_DEFAULT, false);
+    }
+
     private void showAuthor(String author) {
         if (catalogSize == 0 || author.equals(authorFilter)) return;
         rememberPosition();
@@ -1921,7 +1948,10 @@ public final class MainActivity extends Activity {
         restoreCatalogTop = top;
     }
 
+    private BookCovers.Discovery catalogPreviews;
+
     private void resetSearch(boolean delay) {
+        catalogPreviews = BookCovers.get(this).discovery();
         restoreCatalogFirst = -1;
         main.removeCallbacks(searchDebounce);
         pager.reset(catalogSize > 0);
@@ -2170,9 +2200,12 @@ public final class MainActivity extends Activity {
                             (book, result) -> requestSeries(key, book, result),
                             (book, progress, result) -> requestAnnotation(seriesSource.sourceId, key, book, progress, result),
                             (book, number, result) -> saveBookNumber(key, book, number, result),
-                            (book, fetch, result) -> requestBookRating(key, book, fetch, result), this::showAuthor,
+                            (book, fetch, result) -> requestBookRating(key, book, fetch, result), this::showAuthor, this::showGenre,
                             (book, format) -> download(seriesSource.sourceId, book, format), needsMetadata,
                             () -> chooseLibraryIndexForSource(seriesSource.sourceId));
+                    bookCard.setCoverChanged(() -> {
+                        if (tab == TAB_CATALOG) adapter.notifyDataSetChanged();
+                    });
                     bookCard.setSeriesChoices((book, callback) -> loadSeriesChoices(connected, seriesSource, book, callback));
                     bookCard.show(anchorBook, options);
                 });
@@ -3303,7 +3336,6 @@ public final class MainActivity extends Activity {
             CatalogSearch.Hit hit = bookHits.get(book);
             CatalogDb.Rating rating = hit == null ? null : hit.rating;
             String displayTitle = hit == null ? book.title : hit.workTitle;
-            String coverTitle = hit == null || hit.workIsCollection ? book.title : displayTitle;
             rowViews.title.setText(displayTitle);
             if (rowViews.request != null) rowViews.request.cancel();
             rowViews.shown = book;
@@ -3311,8 +3343,7 @@ public final class MainActivity extends Activity {
             rowViews.cover.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
             rowViews.cover.setColorFilter(appearance.muted);
             rowViews.cover.setPadding(dp(9), dp(9), dp(9), dp(9));
-            rowViews.request = BookCovers.get(MainActivity.this).load(coverTitle, book.author,
-                    null, book.language, false, bitmap -> {
+            rowViews.request = catalogPreviews.load(book, bitmap -> {
                         if (rowViews.shown != book || bitmap == null) return;
                         rowViews.cover.setColorFilter(null);
                         rowViews.cover.setPadding(0, 0, 0, 0);

@@ -4,6 +4,9 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.content.Intent;
 import android.os.Looper;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 
@@ -45,7 +48,7 @@ public class NavigationHierarchyTest {
             Inpx.Book third = book("Third book", "third.fb2");
             BookCardDialog dialog = new BookCardDialog(activity, Appearance.resolve(activity),
                     (book, done) -> {}, (book, progress, done) -> () -> {}, (book, number, done) -> {},
-                    (book, fetch, done) -> () -> {}, author -> {}, (book, format) -> {}, false, () -> {});
+                    (book, fetch, done) -> () -> {}, author -> {}, genre -> {}, (book, format) -> {}, false, () -> {});
             dialog.show(first, new BookCardDialog.WorkChoices(first.title, Collections.emptyList(), ""));
             Object openingCard = route(dialog);
             invoke(dialog, "openSeries", new Class<?>[]{openingCard.getClass()}, openingCard);
@@ -64,6 +67,79 @@ public class NavigationHierarchyTest {
             assertSame(openingCard, route(dialog));
             cancelActiveDialog(dialog);
             assertNull(get(dialog, "active"));
+        }
+    }
+
+    private static TextView findText(View view, String prefix) {
+        if (view instanceof TextView && ((TextView) view).getText().toString().startsWith(prefix))
+            return (TextView) view;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                TextView match = findText(group.getChildAt(i), prefix);
+                if (match != null) return match;
+            }
+        }
+        return null;
+    }
+
+    @Test public void genreTapOpensCatalogAndBackRestoresQuery() throws Exception {
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity activity = controller.get();
+            BookCovers.setEnabled(activity, false);
+            EditText search = (EditText) get(activity, "search");
+            search.setText("Earlier search");
+            set(activity, "filterGenre", "sf");
+            set(activity, "scopeId", "flib");
+            set(activity, "excludedGenres", Set.of("det_classic", "poetry"));
+            BookCardDialog dialog = new BookCardDialog(activity, Appearance.resolve(activity),
+                    (book, done) -> {}, (book, progress, done) -> () -> {}, (book, number, done) -> {},
+                    (book, fetch, done) -> () -> {}, author -> {}, activity::showGenre,
+                    (book, format) -> {}, false, () -> {});
+            Inpx.Book book = new Inpx.Book("Book", "Author", "", "sf:unknown:DET_CLASSIC:sf", "ru",
+                    "a.zip", "1.fb2", 100);
+            dialog.show(book, new BookCardDialog.WorkChoices(book.title, Collections.emptyList(), ""));
+            Dialog window = (Dialog) get(get(dialog, "active"), "dialog");
+            TextView value = findText(window.getWindow().getDecorView(), FilterLabels.genre("det_classic"));
+            assertTrue(value != null);
+            assertTrue(((View) value.getParent()).performClick());
+            assertNull(get(dialog, "active"));
+            assertEquals("det_classic", get(activity, "filterGenre"));
+            assertEquals("flib", get(activity, "scopeId"));
+            assertEquals(Set.of("poetry"), get(activity, "excludedGenres"));
+            assertEquals("", search.getText().toString());
+            activity.onBackPressed();
+            assertEquals("Earlier search", search.getText().toString());
+            assertEquals("sf", get(activity, "filterGenre"));
+            assertEquals(Set.of("det_classic", "poetry"), get(activity, "excludedGenres"));
+        }
+    }
+
+    @Test public void discoverShowsUnratedBooksWithoutNetworkOrRecognizedThemes() throws Exception {
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup();
+             CatalogDb db = new CatalogDb(controller.get(), null)) {
+            MainActivity activity = controller.get();
+            BookCovers.setEnabled(activity, false);
+            activity.getSharedPreferences("discovery-public-feeds-v1", 0).edit()
+                    .putLong("serverRetryAt", System.currentTimeMillis() + 600000).commit();
+            db.replaceDirect("fixture", List.of(
+                    new Inpx.Book("Unrated One", "Author", "", "", "ru", "a.zip", "1.fb2", 1),
+                    new Inpx.Book("Unrated Two", "Author", "", "", "ru", "a.zip", "2.fb2", 1)));
+            SourceRegistry.Source source = new SourceRegistry.Source("fixture", "Test",
+                    List.of("fixture"), List.of(), "", "", "");
+            Constructor<?> constructor = Class.forName("ru.knigotor.MainActivity$IndexedSource")
+                    .getDeclaredConstructors()[0];
+            constructor.setAccessible(true);
+            set(activity, "catalogRefreshGeneration", 1000);
+            set(activity, "indexedSources", List.of(constructor.newInstance(source, "fixture", db, 2L)));
+            ((LinearLayout) get(activity, "navigation")).getChildAt(1).performClick();
+            View pane = (View) get(activity, "collectionPane");
+            for (int i = 0; i < 150 && findText(pane, "Unrated Two") == null; i++) {
+                Thread.sleep(20);
+                shadowOf(Looper.getMainLooper()).idle();
+            }
+            assertTrue(findText(pane, "Unrated One") != null);
+            assertTrue(findText(pane, "Unrated Two") != null);
         }
     }
 

@@ -41,6 +41,23 @@ public class DiscoveryShelvesTest {
         }
     }
 
+    @Test public void combinesBothCatalogsAndRespectsExclusionsAndMedia() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        try (CatalogDb first = new CatalogDb(context, null); CatalogDb second = new CatalogDb(context, null)) {
+            first.replaceDirect("flib", Arrays.asList(book("First", "Author", "sf_space", "1"),
+                    book("Excluded", "Author", "sf_space:poetry", "2")));
+            second.replaceDirect("lib", Arrays.asList(book("Second", "Author", "sf_space", "3"),
+                    new Inpx.Book("Audio", "Author", "", "sf_space", "ru", "a.zip", "4.mp3", 100)));
+            List<DiscoveryShelves.Shelf> shelves = DiscoveryShelves.local(context,
+                    Arrays.asList(new CatalogSearch.Source("flib", first), new CatalogSearch.Source("lib", second)),
+                    1, Collections.singleton("poetry"));
+            assertEquals(1, shelves.size());
+            assertEquals(2, shelves.get(0).books.size());
+            assertEquals("flib", shelves.get(0).books.get(0).sourceKey);
+            assertEquals("lib", shelves.get(0).books.get(1).sourceKey);
+        }
+    }
+
     private static Inpx.Book book(String title, String author, String genre, String filename) {
         return new Inpx.Book(title, author, "", genre, "en", "books.zip", filename + ".fb2", 80);
     }

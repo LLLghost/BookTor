@@ -225,15 +225,22 @@ final class BookCardDialog {
     private final NumberEditor numberEditor;
     private final RatingLookup ratingLookup;
     private final Consumer<String> openAuthor;
+    private final Consumer<String> openGenre;
     private final BiConsumer<Book, MainActivity.Format> download;
     private final boolean needsMetadata;
     private final Runnable refreshMetadata;
     private Screen active;
     private SeriesChoices seriesChoices;
+    private Runnable coverChanged = () -> {};
+
+    void setCoverChanged(Runnable changed) {
+        coverChanged = changed;
+    }
 
     BookCardDialog(Activity activity, Appearance appearance, SeriesLookup seriesLookup,
                    AnnotationLookup annotationLookup, NumberEditor numberEditor, RatingLookup ratingLookup,
-                   Consumer<String> openAuthor, BiConsumer<Book, MainActivity.Format> download,
+                   Consumer<String> openAuthor, Consumer<String> openGenre,
+                   BiConsumer<Book, MainActivity.Format> download,
                    boolean needsMetadata, Runnable refreshMetadata) {
         this.activity = activity;
         this.appearance = appearance;
@@ -242,6 +249,7 @@ final class BookCardDialog {
         this.numberEditor = numberEditor;
         this.ratingLookup = ratingLookup;
         this.openAuthor = openAuthor;
+        this.openGenre = openGenre;
         this.download = download;
         this.needsMetadata = needsMetadata;
         this.refreshMetadata = refreshMetadata;
@@ -563,10 +571,14 @@ final class BookCardDialog {
             });
             divider(facts);
             formats = fact(facts, text(R.string.book_formats), "", 0);
-            String genre = primaryGenre(book.genre);
-            if (!"—".equals(genre)) {
+            for (String code : genreCodes(book.genre)) {
                 divider(facts);
-                fact(facts, text(R.string.book_genre), genre, 0);
+                TextView genre = fact(facts, text(R.string.book_genre), FilterLabels.genre(code) + "  ›", 0);
+                genre.setTextColor(appearance.accent);
+                action((View) genre.getParent(), 14, () -> {
+                    close();
+                    openGenre.accept(code);
+                });
             }
             add(body, facts, 7);
 
@@ -782,11 +794,11 @@ final class BookCardDialog {
             if (coverRequest != null) coverRequest.cancel();
             cover.setImageDrawable(null);
             int request = ++coverGeneration;
-            BookMetadataHints hints = BookMetadataHints.forBook(book, isbn);
-            coverRequest = BookCovers.get(activity).load(title, book.author, isbn, book.language,
-                    hints.titles, hints.authors, hints.fantlabUrl, true, bitmap -> {
-                        if (active == this && request == coverGeneration && bitmap != null) cover.setImageBitmap(bitmap);
-                    });
+            coverRequest = BookCovers.get(activity).loadBook(book, isbn, null, bitmap -> {
+                if (active != this || request != coverGeneration || bitmap == null) return;
+                cover.setImageBitmap(bitmap);
+                coverChanged.run();
+            });
         }
 
         private void chooseAuthor() {
@@ -1178,6 +1190,7 @@ final class BookCardDialog {
         final TextView message;
         final TextView menuButton;
         final FrameLayout stack;
+        final BookCovers.Discovery previews = BookCovers.get(activity).discovery();
         final List<BookCovers.Request> coverRequests = new ArrayList<>();
         PopupMenu actions;
 
@@ -1313,8 +1326,8 @@ final class BookCardDialog {
                     cover.setTranslationX(dp(i == 0 ? 13 : -12));
                 }
                 stack.addView(cover, art);
-                BookCovers.Request request = BookCovers.get(activity).load(book.title, book.author,
-                        anchor.book.sameBook(book) ? anchor.choices.isbn : "", book.language, true, bitmap -> {
+                BookCovers.Request request = BookCovers.get(activity).loadBook(book,
+                        anchor.book.sameBook(book) ? anchor.choices.isbn : "", previews, bitmap -> {
                             if (active == this && bitmap != null) cover.setImageBitmap(bitmap);
                         });
                 coverRequests.add(request);
@@ -1506,7 +1519,7 @@ final class BookCardDialog {
                 cell.cancel();
                 cell.cover.setImageDrawable(null);
                 int token = ++cell.generation;
-                cell.request = BookCovers.get(activity).load(book.title, book.author, "", book.language, false, bitmap -> {
+                cell.request = previews.load(book, bitmap -> {
                     if (active == BookSeriesScreen.this && cell.generation == token && bitmap != null) {
                         cell.cover.setImageBitmap(bitmap);
                     }
@@ -1595,12 +1608,13 @@ final class BookCardDialog {
         return note < 0 ? value : value.substring(0, note).trim();
     }
 
-    private static String primaryGenre(String codes) {
-        for (String genre : codes.split(":")) {
-            String code = genre.trim();
-            if (!code.isEmpty() && !"unknown".equalsIgnoreCase(code)) return FilterLabels.genre(code);
+    private static java.util.Set<String> genreCodes(String genres) {
+        java.util.Set<String> codes = new java.util.LinkedHashSet<>();
+        for (String genre : genres.split(":")) {
+            String code = CatalogDb.filterCode(genre);
+            if (!code.isEmpty() && !"unknown".equals(code)) codes.add(code);
         }
-        return "—";
+        return codes;
     }
 
     private static String displayNumber(BigDecimal number) {

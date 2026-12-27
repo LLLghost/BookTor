@@ -99,6 +99,28 @@ public final class DiscoveryCatalog {
                 genres(sampled, rated));
     }
 
+    // Bound the work by the number of libraries, not by their size times the number of themes.
+    static List<CatalogSearch.Hit> themeCandidates(List<CatalogSearch.Source> sources, int media,
+                                                   Set<String> excludedGenres) {
+        long day = TimeUnit.MILLISECONDS.toDays(System.currentTimeMillis());
+        Set<String> excluded = normalizedGenres(excludedGenres);
+        List<List<Candidate>> groups = new ArrayList<>();
+        for (CatalogSearch.Source source : sources) {
+            checkInterrupted();
+            long count = source.database.count(source.sourceKey);
+            if (count == 0) continue;
+            List<Candidate> group = new ArrayList<>();
+            for (CatalogDb.RankedRow row : source.database.discoveryRatedRows(source.sourceKey,
+                    media, excluded, HIGH_SCORE, WINDOW_SIZE)) {
+                group.add(new Candidate(source, row));
+            }
+            group.addAll(sample(source, count, day, media, excluded));
+            groups.add(group);
+        }
+        List<Candidate> pool = interleave(groups);
+        return hits(pool, annotate(pool));
+    }
+
     private static final class Candidate {
         final CatalogSearch.Source source;
         final CatalogDb.RankedRow row;

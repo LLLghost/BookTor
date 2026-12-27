@@ -79,9 +79,11 @@ final class DiscoveryShelves {
             weights = ReadingTaste.weights(context);
         }
         Map<String, Integer> ranking = weights;
-        Map<CatalogSearch.Source, Set<String>> genresBySource = new LinkedHashMap<>();
-        for (CatalogSearch.Source source : sources) {
-            genresBySource.put(source, new LinkedHashSet<>(source.database.genres(source.sourceKey)));
+        Map<String, List<CatalogSearch.Hit>> byGenre = new LinkedHashMap<>();
+        for (CatalogSearch.Hit hit : DiscoveryCatalog.themeCandidates(sources, media, excluded)) {
+            for (String code : hit.book.genre.split(":")) {
+                byGenre.computeIfAbsent(CatalogDb.filterCode(code), unused -> new ArrayList<>()).add(hit);
+            }
         }
         List<Theme> eligible = new ArrayList<>(THEMES);
         eligible.sort(Comparator.comparingInt((Theme theme) -> preference(ranking, theme.genres)).reversed());
@@ -89,14 +91,9 @@ final class DiscoveryShelves {
         for (Theme theme : eligible) {
             if (Thread.currentThread().isInterrupted() || shelves.size() >= MAX_LOCAL_GROUPS) break;
             Map<String, CatalogSearch.Hit> books = new LinkedHashMap<>();
-            for (Map.Entry<CatalogSearch.Source, Set<String>> catalog : genresBySource.entrySet()) {
-                CatalogSearch.Source source = catalog.getKey();
-                for (String code : theme.genres) {
-                    if (!catalog.getValue().contains(code) || excluded.contains(code)) continue;
-                    CatalogSearch.Query query = new CatalogSearch.Query("", "", "", code, excluded,
-                            CatalogDb.ORDER_RATING, media);
-                    List<CatalogDb.RankedRow> rows = source.database.rankedRows(source.sourceKey, query, MAX_TILES, 0);
-                    addRows(source, rows, books);
+            for (String code : theme.genres) {
+                for (CatalogSearch.Hit hit : byGenre.getOrDefault(code, Collections.emptyList())) {
+                    books.putIfAbsent(hit.workKey, hit);
                     if (books.size() >= MAX_TILES) break;
                 }
                 if (books.size() >= MAX_TILES) break;
