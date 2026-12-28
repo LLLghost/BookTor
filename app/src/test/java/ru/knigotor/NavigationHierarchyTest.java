@@ -10,6 +10,8 @@ import android.view.ViewGroup;
 import android.widget.TextView;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.BaseAdapter;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -135,6 +137,65 @@ public class NavigationHierarchyTest {
             assertEquals("Earlier search", search.getText().toString());
             assertEquals("sf", get(activity, "filterGenre"));
             assertEquals(Set.of("det_classic", "poetry"), get(activity, "excludedGenres"));
+        }
+    }
+
+    @Test @SuppressWarnings("unchecked")
+    public void backgroundRatingKeepsVisibleRowsCoversAndScrollPosition() throws Exception {
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup();
+             CatalogDb db = new CatalogDb(controller.get(), null)) {
+            MainActivity activity = controller.get();
+            BookCovers.setEnabled(activity, false);
+            shadowOf(Looper.getMainLooper()).idle();
+            set(activity, "catalogRefreshGeneration", 1000);
+            set(activity, "sortOrder", CatalogDb.ORDER_RATING);
+            List<Inpx.Book> books = (List<Inpx.Book>) get(activity, "books");
+            java.util.Map<Inpx.Book, CatalogSearch.Hit> hits =
+                    (java.util.Map<Inpx.Book, CatalogSearch.Hit>) get(activity, "bookHits");
+            CatalogSearch.Source source = new CatalogSearch.Source("fixture", db);
+            for (int i = 0; i < 30; i++) {
+                Inpx.Book book = book("A long title that can wrap onto several lines " + i, i + ".fb2");
+                books.add(book);
+                hits.put(book, CatalogSearch.hit(source, book, null));
+            }
+            db.replaceDirect("fixture", books);
+            ListView list = (ListView) get(activity, "list");
+            ((BaseAdapter) list.getAdapter()).notifyDataSetChanged();
+            invoke(activity, "showResults", new Class<?>[0]);
+            // Let the activity lay out the real viewport before scrolling. Mixing a manually
+            // resized ListView with the next window layout changes the selection by itself.
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(100));
+            list.setSelectionFromTop(8, -9);
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(100));
+            View first = list.getChildAt(0);
+            int top = first.getTop(), rowHeight = first.getHeight();
+            int position = list.getFirstVisiblePosition();
+            assertTrue(position > 0);
+            Object row = first.getTag();
+            Object cover = ((android.widget.ImageView) get(row, "cover")).getDrawable();
+            TextView score = (TextView) get(row, "score");
+            assertEquals(View.INVISIBLE, score.getVisibility());
+            Inpx.Book target = books.get(position);
+            db.saveRating("fixture", new CatalogDb.Rating(target.archive, target.file, 8.75, 120,
+                    "Фантлаб", "", System.currentTimeMillis()));
+            CatalogPager pager = (CatalogPager) get(activity, "pager");
+            int generation = pager.generation();
+            BackgroundRatings.scoresChanged();
+            BackgroundRatings.scoresChanged();
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(200));
+            for (int i = 0; i < 100 && score.getVisibility() != View.VISIBLE; i++) {
+                Thread.sleep(10);
+                shadowOf(Looper.getMainLooper()).idle();
+            }
+            assertEquals(View.VISIBLE, score.getVisibility());
+            assertEquals(generation, pager.generation());
+            assertSame(target, books.get(position));
+            assertEquals(8.75, hits.get(target).rating.score, 0.001);
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(100));
+            assertEquals(position, list.getFirstVisiblePosition());
+            assertEquals(top, list.getChildAt(0).getTop());
+            assertEquals(rowHeight, list.getChildAt(0).getHeight());
+            assertSame(cover, ((android.widget.ImageView) get(list.getChildAt(0).getTag(), "cover")).getDrawable());
         }
     }
 

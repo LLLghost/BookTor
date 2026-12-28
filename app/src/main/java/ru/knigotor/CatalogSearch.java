@@ -114,6 +114,26 @@ public final class CatalogSearch {
         return new Hit(hit.source, hit.book, WorkIdentity.of(hit.sourceKey, hit.book), rating, hit.collection);
     }
 
+    // Refresh only the visible slice, without starting a new query or advancing its cursor.
+    static Map<Hit, Hit> ratingUpdates(List<Hit> visible) {
+        Map<Source, List<Inpx.Book>> groups = new LinkedHashMap<>();
+        for (Hit hit : visible) {
+            groups.computeIfAbsent(hit.source, unused -> new ArrayList<>()).add(hit.book);
+        }
+        Map<Source, Map<String, CatalogDb.Rating>> ratings = readRatings(groups);
+        Map<Hit, Hit> changes = new LinkedHashMap<>();
+        for (Hit hit : visible) {
+            CatalogDb.Rating old = hit.rating;
+            CatalogDb.Rating fresh = ratings.get(hit.source).get(CatalogDb.ratingKey(hit.book));
+            if (fresh == null || (old != null && (old.checkedAt > fresh.checkedAt
+                    || (old.checkedAt == fresh.checkedAt && Objects.equals(old.score, fresh.score)
+                    && old.votes == fresh.votes && Objects.equals(old.provider, fresh.provider)
+                    && Objects.equals(old.url, fresh.url))))) continue;
+            changes.put(hit, withRating(hit, fresh));
+        }
+        return changes;
+    }
+
     public static final class Pages {
         private final List<Source> sources;
         private final Query query;
@@ -465,16 +485,21 @@ public final class CatalogSearch {
         return new ArrayList<>(result.values());
     }
 
-    private static List<Hit> withRatings(List<RoutedBook> routed) {
-        Map<Source, List<Inpx.Book>> bySource = new LinkedHashMap<>();
-        for (RoutedBook item : routed) {
-            bySource.computeIfAbsent(item.source, unused -> new ArrayList<>()).add(item.book);
-        }
+    private static Map<Source, Map<String, CatalogDb.Rating>> readRatings(Map<Source, List<Inpx.Book>> bySource) {
         Map<Source, Map<String, CatalogDb.Rating>> ratings = new LinkedHashMap<>();
         for (Map.Entry<Source, List<Inpx.Book>> group : bySource.entrySet()) {
             Source source = group.getKey();
             ratings.put(source, source.database.ratingsFor(source.sourceKey, group.getValue()));
         }
+        return ratings;
+    }
+
+    private static List<Hit> withRatings(List<RoutedBook> routed) {
+        Map<Source, List<Inpx.Book>> bySource = new LinkedHashMap<>();
+        for (RoutedBook item : routed) {
+            bySource.computeIfAbsent(item.source, unused -> new ArrayList<>()).add(item.book);
+        }
+        Map<Source, Map<String, CatalogDb.Rating>> ratings = readRatings(bySource);
         List<Hit> result = new ArrayList<>(routed.size());
         for (RoutedBook item : routed) {
             CatalogDb.Rating rating = ratings.get(item.source).get(CatalogDb.ratingKey(item.book));

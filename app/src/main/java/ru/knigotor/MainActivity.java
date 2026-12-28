@@ -81,7 +81,6 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -194,7 +193,12 @@ public final class MainActivity extends Activity {
     private Button filtersButton;
     private ImageButton randomButton;
     private ImageButton addSourceButton;
+    private LinearLayout ratingActions;
     private Button ratingsButton;
+    private Button reorderRatings;
+    private final Runnable syncScores = this::readVisibleScores;
+    private boolean readingScores;
+    private boolean scoresPending;
     private java.util.concurrent.Future<?> listRatingTask;
     private int listRatingGeneration;
     private boolean ratingPassPending = true;
@@ -288,6 +292,7 @@ public final class MainActivity extends Activity {
         super.onStart();
         automaticIndex.activityStarted(this);
         catalogStarted = true;
+        scheduleScoreSync();
         scheduleListRatings();
         if (pendingLaunchTorrent) {
             pendingLaunchTorrent = false;
@@ -298,6 +303,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onStop() {
         catalogStarted = false;
+        main.removeCallbacks(syncScores);
         stopListRatings();
         automaticIndex.activityStopped(this);
         super.onStop();
@@ -555,6 +561,7 @@ public final class MainActivity extends Activity {
         automaticIndex.removeListener(indexingChanged);
         BackgroundRatings.removeListener(backgroundRatingsChanged);
         main.removeCallbacks(searchDebounce);
+        main.removeCallbacks(syncScores);
         pager.reset(false);
         workers.close();
         super.onDestroy();
@@ -660,16 +667,30 @@ public final class MainActivity extends Activity {
         activeFilters.setPadding(dp(2), 0, dp(2), 0);
         addTop(controls, activeFilters, 4);
         ratingsButton = button(text(R.string.main_refresh_ratings_in_this_list), false);
-        ratingsButton.setMinHeight(dp(48));
+        ratingActions = horizontal();
+        reorderRatings = button(text(R.string.main_reorder_ratings), false);
+        reorderRatings.setOnClickListener(view -> {
+            if (!showingRatings() || running != null) return;
+            // Keep the old page visible until the explicitly requested order is ready.
+            restoreCatalogFirst = -1;
+            pager.reset(catalogSize > 0);
+            loadPage(true);
+        });
+        for (Button action : new Button[]{ratingsButton, reorderRatings}) {
+            action.setMaxLines(2);
+            action.setPadding(dp(4), 0, dp(4), 0);
+            int height = Math.max(dp(48), action.getLineHeight() * 2 + dp(8));
+            ratingActions.addView(action, new LinearLayout.LayoutParams(0, height, 1));
+        }
         ratingsButton.setOnClickListener(view -> {
             if (listRatingTask == null) loadRatings(true);
             else {
                 stopListRatings();
                 ratingPassPending = false;
-                resetSearchPreservingPosition();
+                scheduleScoreSync();
             }
         });
-        addTop(controls, ratingsButton, 3);
+        addTop(controls, ratingActions, 3);
         catalogPane.addView(controls);
 
         statusPanel = vertical();
@@ -721,6 +742,7 @@ public final class MainActivity extends Activity {
                 if (catalogScrolling) main.removeCallbacks(autoRatings);
                 else {
                     ratingPassPending = true;
+                    scheduleScoreSync();
                     scheduleListRatings();
                 }
             }
@@ -865,6 +887,7 @@ public final class MainActivity extends Activity {
         if (tab == TAB_SHELF) showShelf();
         if (tab == TAB_DISCOVER) showDiscovery();
         if (tab == TAB_CATALOG && books.isEmpty()) loadPage();
+        else if (tab == TAB_CATALOG) scheduleScoreSync();
     }
 
     private void pickMedia() {
@@ -1863,7 +1886,8 @@ public final class MainActivity extends Activity {
                 : mediaFilter == 2 ? text(R.string.main_audiobooks_117) : text(R.string.main_books_and_audiobooks_118)));
         randomButton.setEnabled(running == null);
         boolean ratingSort = ready && sortOrder == CatalogDb.ORDER_RATING;
-        ratingsButton.setVisibility(ratingSort ? View.VISIBLE : View.GONE);
+        ratingActions.setVisibility(ratingSort ? View.VISIBLE : View.GONE);
+        reorderRatings.setEnabled(running == null);
         ratingsButton.setEnabled(running == null);
         String applied = BrowseFiltersDialog.summary(filterLanguage, filterGenre, excludedGenres, sortOrder);
         filtersButton.setText(applied.isEmpty() ? text(R.string.main_filters) : text(R.string.main_filters_119));
@@ -2085,6 +2109,10 @@ public final class MainActivity extends Activity {
     }
 
     private void loadPage() {
+        loadPage(false);
+    }
+
+    private void loadPage(boolean reorder) {
         if (tab != TAB_CATALOG || auxiliaryPage != 0 || isDestroyed()) return;
         pager.next(() -> {
             CatalogSearch.Query criteria = searchCriteria(sortOrder);
@@ -2092,12 +2120,17 @@ public final class MainActivity extends Activity {
             BackgroundRatings.prioritize(this, criteria, scoped == null ? null : scoped.searchable.sourceKey);
             return new CatalogSearch.Pages(searchSources(), criteria, bookDetails::isbn);
         }, result -> {
+            if (reorder) {
+                books.clear();
+                bookHits.clear();
+            }
             for (CatalogSearch.Hit hit : result) {
                 books.add(hit.book);
                 bookHits.put(hit.book, hit);
             }
             adapter.notifyDataSetChanged();
             showResults();
+            if (reorder) list.setSelection(0);
             if (restoreCatalogFirst >= 0) {
                 if (books.size() <= restoreCatalogFirst && pager.hasMore()) {
                     loadPage();
@@ -2506,7 +2539,7 @@ public final class MainActivity extends Activity {
         int generation = ++listRatingGeneration;
         ratingsButton.setText(R.string.main_looking_up_ratings);
         CatalogRatingBatch batch = new CatalogRatingBatch();
-        boolean[] firstShown = {false};
+        int[] displayed = {0};
         listRatingTask = workers.ratingRequests.submit(() -> {
             try (RatingQueue queue = new RatingQueue(bookDetails, null)) {
                 batch.run(page, sources, criteria, queue,
@@ -2515,9 +2548,9 @@ public final class MainActivity extends Activity {
                             post(() -> {
                                 if (generation != listRatingGeneration) return;
                                 ratingsButton.setText(text(R.string.main_checking_ratings, position, total, found));
-                                if (!firstShown[0] && found > 0 && !catalogScrolling && firstVisibleBook() == 0) {
-                                    firstShown[0] = true;
-                                    resetSearchPreservingPosition();
+                                if (found > displayed[0]) {
+                                    displayed[0] = found;
+                                    scheduleScoreSync();
                                 }
                             });
                         });
@@ -2533,8 +2566,8 @@ public final class MainActivity extends Activity {
                         batch.found, batch.checked));
                 else ratingsButton.setText(manual ? R.string.main_no_new_books_in_this_list_to_check
                         : R.string.main_refresh_ratings_in_this_list);
-                if (batch.found > (firstShown[0] ? 1 : 0)) resetSearchPreservingPosition();
-                else scheduleListRatings();
+                if (batch.found > displayed[0]) scheduleScoreSync();
+                scheduleListRatings();
             });
         });
     }
@@ -2560,7 +2593,7 @@ public final class MainActivity extends Activity {
                         return;
                     }
                     if (catalog.saveRating(sourceKey, rating) > 0) {
-                        updateVisibleRating(sourceKey, book, previous, rating);
+                        refreshRatingList();
                     } else {
                         rating = catalog.rating(sourceKey, book);
                     }
@@ -2600,34 +2633,72 @@ public final class MainActivity extends Activity {
                 && (age < 0 || age >= UNRATED_RECHECK));
     }
 
-    private void updateVisibleRating(String key, Inpx.Book book, CatalogDb.Rating previous, CatalogDb.Rating rating) {
-        Double oldScore = previous == null ? null : previous.score;
-        if (oldScore == null && rating.score == null) return;
-        boolean rankChanged = !Objects.equals(oldScore, rating.score)
-                || (previous != null && previous.votes != rating.votes);
-        post(() -> {
-            if (rankChanged && sortOrder == CatalogDb.ORDER_RATING
-                    && searchSources().stream().anyMatch(source -> key.equals(source.sourceKey))) {
-                resetSearchPreservingPosition();
-                return;
+    private void refreshRatingList() {
+        post(this::scheduleScoreSync);
+    }
+
+    private boolean canSyncScores() {
+        return catalogStarted && tab == TAB_CATALOG && auxiliaryPage == 0
+                && !catalogScrolling && !books.isEmpty() && !isDestroyed();
+    }
+
+    private void scheduleScoreSync() {
+        if (!canSyncScores()) return;
+        if (readingScores) {
+            scoresPending = true;
+            return;
+        }
+        main.removeCallbacks(syncScores);
+        main.postDelayed(syncScores, 150);
+    }
+
+    private void readVisibleScores() {
+        if (!canSyncScores()) return;
+        int first = Math.max(0, list.getFirstVisiblePosition());
+        int end = Math.min(books.size(), Math.max(first + 1, list.getLastVisiblePosition() + 1));
+        List<CatalogSearch.Hit> visible = new ArrayList<>();
+        for (int i = first; i < end; i++) visible.add(bookHits.get(books.get(i)));
+        int generation = pager.generation();
+        readingScores = true;
+        workers.details.execute(() -> {
+            Map<CatalogSearch.Hit, CatalogSearch.Hit> updates;
+            try {
+                updates = CatalogSearch.ratingUpdates(visible);
+            } catch (RuntimeException error) {
+                Log.w("KnigoTorrent", "Visible ratings", error);
+                updates = Collections.emptyMap();
             }
-            boolean changed = false;
-            for (Map.Entry<Inpx.Book, CatalogSearch.Hit> entry : bookHits.entrySet()) {
-                CatalogSearch.Hit shown = entry.getValue();
-                if (key.equals(shown.sourceKey) && shown.book.sameBook(book)) {
-                    entry.setValue(CatalogSearch.withRating(shown, rating));
-                    changed = true;
+            Map<CatalogSearch.Hit, CatalogSearch.Hit> changes = updates;
+            post(() -> {
+                readingScores = false;
+                if (generation == pager.generation() && canSyncScores() && !changes.isEmpty()) {
+                    applyScores(changes);
                 }
-            }
-            if (changed && tab == TAB_CATALOG) adapter.notifyDataSetChanged();
+                if (scoresPending) {
+                    scoresPending = false;
+                    scheduleScoreSync();
+                }
+            });
         });
     }
 
-    private void refreshRatingList() {
-        post(() -> {
-            resetSearchPreservingPosition();
-            if (tab == TAB_DISCOVER) showDiscovery();
-        });
+    private void applyScores(Map<CatalogSearch.Hit, CatalogSearch.Hit> changes) {
+        // A row may have been recycled or replaced while SQLite was reading the scores.
+        for (int i = 0; i < list.getChildCount(); i++) {
+            BookRow row = (BookRow) list.getChildAt(i).getTag();
+            CatalogSearch.Hit updated = changes.get(bookHits.get(row.shown));
+            if (updated == null) continue;
+            bookHits.put(row.shown, updated);
+            bindScore(row.score, updated.rating);
+        }
+    }
+
+    private void bindScore(TextView score, CatalogDb.Rating rating) {
+        boolean rated = rating != null && rating.score != null;
+        score.setVisibility(rated ? View.VISIBLE : View.INVISIBLE);
+        score.setText(rated ? shortRating(rating) : "");
+        score.setContentDescription(rated ? BookCardDialog.ratingLabel(rating) : null);
+        score.setOnClickListener(rated ? view -> BookCardDialog.openRatingSource(this, rating) : null);
     }
 
     private void requestSeries(String key, Inpx.Book book, Consumer<SeriesOrder.Result> result) {
@@ -3509,7 +3580,10 @@ public final class MainActivity extends Activity {
                 TextView score = label("", 11, appearance.rating, true);
                 score.setMinHeight(dp(44));
                 score.setGravity(Gravity.CENTER_VERTICAL);
-                LinearLayout.LayoutParams scoreSpace = new LinearLayout.LayoutParams(-2, -2);
+                // Keep titles at the same width when the first score arrives.
+                score.setSingleLine();
+                int width = (int) Math.ceil(score.getPaint().measureText("★ 9,99 / 10")) + dp(4);
+                LinearLayout.LayoutParams scoreSpace = new LinearLayout.LayoutParams(width, -2);
                 scoreSpace.leftMargin = dp(6);
                 wrapper.addView(score, scoreSpace);
                 rowViews = new BookRow(cover, title, detail, score);
@@ -3546,11 +3620,7 @@ public final class MainActivity extends Activity {
                 if (!authorSeries.isEmpty()) authorSeries += " · ";
                 authorSeries += text(R.string.main_collection);
             }
-            boolean rated = rating != null && rating.score != null;
-            rowViews.score.setVisibility(rated ? View.VISIBLE : View.GONE);
-            rowViews.score.setText(rated ? shortRating(rating) : "");
-            rowViews.score.setContentDescription(rated ? BookCardDialog.ratingLabel(rating) : null);
-            rowViews.score.setOnClickListener(rated ? view -> BookCardDialog.openRatingSource(MainActivity.this, rating) : null);
+            bindScore(rowViews.score, rating);
             rowViews.detail.setText(authorSeries);
             rowViews.detail.setVisibility(authorSeries.isEmpty() ? View.GONE : View.VISIBLE);
             return wrapper;

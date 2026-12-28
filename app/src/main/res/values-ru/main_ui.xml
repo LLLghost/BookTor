@@ -11,6 +11,7 @@
     <string name="main_sources">Источники</string>
     <string name="main_format">Формат</string>
     <string name="main_random_book">Случайная книга</string>
+    <string name="main_reorder_ratings">Обновить порядок</string>
     <string name="main_refresh_ratings_in_this_list">Найти ещё оценки</string>
     <string name="main_shelf">Полка</string>
     <string name="main_discover">Подборки</string>

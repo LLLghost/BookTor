@@ -35,6 +35,30 @@ public class CatalogRatingBatchTest {
         return new CatalogDb.Rating(book.archive, book.file, value, 12, "Фантлаб", "", System.currentTimeMillis());
     }
 
+    @Test public void visibleScoresDoNotMixSourcesOrAdvanceThePager() throws Exception {
+        Context app = RuntimeEnvironment.getApplication();
+        try (CatalogDb left = new CatalogDb(app, null); CatalogDb right = new CatalogDb(app, null)) {
+            Inpx.Book a = book("Апрель", "1"), b = book("Весна", "1");
+            left.replaceDirect("left", Arrays.asList(a, book("Зима", "2")));
+            right.replaceDirect("right", Collections.singletonList(b));
+            List<CatalogSearch.Source> sources = Arrays.asList(new CatalogSearch.Source("left", left),
+                    new CatalogSearch.Source("right", right));
+            CatalogSearch.Pages pages = new CatalogSearch.Pages(sources, query);
+            List<CatalogSearch.Hit> visible = pages.next(2);
+            right.saveRating("right", score(b, 9.5));
+            java.util.Map<CatalogSearch.Hit, CatalogSearch.Hit> changes = CatalogSearch.ratingUpdates(visible);
+            assertEquals(1, changes.size());
+            assertNull(changes.get(visible.get(0)));
+            CatalogSearch.Hit updated = changes.get(visible.get(1));
+            assertSame(visible.get(1).book, updated.book);
+            assertEquals("right", updated.sourceKey);
+            assertEquals(9.5, updated.rating.score, 0.001);
+            assertTrue(CatalogSearch.ratingUpdates(Arrays.asList(visible.get(0), updated)).isEmpty());
+            assertEquals("Зима", pages.next(1).get(0).book.title);
+            assertEquals("Весна", new CatalogSearch.Pages(sources, query).next(1).get(0).book.title);
+        }
+    }
+
     @Test public void visibleResultsFromTwoSourcesGetSortedWithoutOpeningCards() throws Exception {
         Context app = RuntimeEnvironment.getApplication();
         try (CatalogDb left = new CatalogDb(app, null); CatalogDb right = new CatalogDb(app, null)) {

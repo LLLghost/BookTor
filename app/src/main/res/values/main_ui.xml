@@ -11,6 +11,7 @@
     <string name="main_sources">Sources</string>
     <string name="main_format">Format</string>
     <string name="main_random_book">Random book</string>
+    <string name="main_reorder_ratings">Re-sort by rating</string>
     <string name="main_refresh_ratings_in_this_list">Find more ratings</string>
     <string name="main_shelf">Shelf</string>
     <string name="main_discover">Discover</string>
