@@ -676,7 +676,7 @@ public final class MainActivity extends Activity {
         list.setItemsCanFocus(false);
         list.setPadding(dp(20), dp(5), dp(20), dp(8));
         list.setClipToPadding(false);
-        catalogPreviews = BookCovers.get(this).discovery();
+        catalogPreviews = query.isEmpty() ? BookCovers.get(this).discovery() : BookCovers.get(this).searchPreviews();
         adapter = new BookAdapter();
         list.setAdapter(adapter);
         list.setOnItemClickListener((parent, view, position, id) -> {
@@ -1962,7 +1962,7 @@ public final class MainActivity extends Activity {
 
     private void resetSearch(boolean delay) {
         cardRequest++;
-        catalogPreviews = BookCovers.get(this).discovery();
+        catalogPreviews = query.isEmpty() ? BookCovers.get(this).discovery() : BookCovers.get(this).searchPreviews();
         restoreCatalogFirst = -1;
         main.removeCallbacks(searchDebounce);
         pager.reset(catalogSize > 0);

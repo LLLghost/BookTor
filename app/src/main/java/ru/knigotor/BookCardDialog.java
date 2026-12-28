@@ -1190,7 +1190,7 @@ final class BookCardDialog {
         final TextView message;
         final TextView menuButton;
         final FrameLayout stack;
-        final BookCovers.Discovery previews = BookCovers.get(activity).discovery();
+        final BookCovers.Discovery previews = BookCovers.get(activity).seriesPreviews();
         final List<BookCovers.Request> coverRequests = new ArrayList<>();
         PopupMenu actions;
 
@@ -1519,7 +1519,8 @@ final class BookCardDialog {
                 cell.cancel();
                 cell.cover.setImageDrawable(null);
                 int token = ++cell.generation;
-                cell.request = previews.load(book, bitmap -> {
+                cell.request = BookCovers.get(activity).loadBook(book,
+                        anchor.book.sameBook(book) ? anchor.choices.isbn : "", previews, bitmap -> {
                     if (active == BookSeriesScreen.this && cell.generation == token && bitmap != null) {
                         cell.cover.setImageBitmap(bitmap);
                     }

@@ -18,6 +18,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import ru.knigotor.core.Inpx;
+import ru.knigotor.core.SeriesOrder;
 
 import static org.junit.Assert.*;
 import static org.robolectric.Shadows.shadowOf;
@@ -49,6 +50,38 @@ public class BookCoversTest {
         CompletableFuture<Bitmap> standalone = new CompletableFuture<>();
         covers.discovery().load(book("Отказ всех систем"), standalone::complete);
         assertNull(await(standalone));
+    }
+
+    @Test public void onlyConfirmedOmnibusesUseTheEditionImage() {
+        assertEquals(253933L, edition("Отказ всех систем [сборник litres]", null));
+        assertEquals(253933L, edition("Отказ всех систем[сборник][All Systems Red][Artificial Condition]", null));
+        assertEquals(253933L, edition("Отказ всех систем", "9785041052386"));
+        assertEquals(292244L, edition("Стратегия отхода [сборник]", null));
+        assertEquals(414681L, edition("Коллапс системы [сборник]", null));
+        assertEquals(372253L, edition("Дневники Киллербота [книги 1–6]", null));
+        assertEquals(0L, edition("Отказ всех систем", null));
+        assertEquals(0L, edition("Отказ всех систем", "9780765397539"));
+        assertEquals(0L, edition("System Collapse", null));
+    }
+
+    private static long edition(String title, String isbn) {
+        return BookCovers.editionId(SeriesOrder.confirmedCollection(book(title), isbn));
+    }
+
+    @Test public void searchAndAllSevenSeriesRowsHaveRoomAfterBrowsingShelves() {
+        BookCovers covers = BookCovers.get(RuntimeEnvironment.getApplication());
+        BookCovers.Discovery shelves = covers.discovery();
+        for (int i = 0; i < 4; i++) assertTrue(shelves.reserve("row" + i));
+        assertFalse(shelves.reserve("extra"));
+        assertTrue(covers.searchPreviews().reserve("row0"));
+        BookCovers.Discovery series = covers.seriesPreviews();
+        for (int i = 0; i < 7; i++) assertTrue(series.reserve("row" + i));
+        assertFalse(series.reserve("row6"));
+        series.release("row6");
+        assertTrue(series.reserve("row6"));
+        assertFalse(covers.seriesPreviews().reserve("row6"));
+        for (int i = 7; i < 12; i++) assertTrue(series.reserve("row" + i));
+        assertFalse(covers.seriesPreviews().reserve("extra"));
     }
 
     private static Bitmap await(CompletableFuture<Bitmap> result) throws Exception {
