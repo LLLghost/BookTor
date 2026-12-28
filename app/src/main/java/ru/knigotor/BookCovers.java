@@ -1,6 +1,8 @@
 package ru.knigotor;
 
+import ru.knigotor.core.EmbeddedCover;
 import ru.knigotor.core.Inpx;
+import ru.knigotor.core.OpdsClient;
 import ru.knigotor.core.SeriesOrder;
 
 import android.content.Context;
@@ -16,6 +18,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 import org.json.JSONTokener;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
@@ -142,12 +145,12 @@ final class BookCovers {
 
     private static final String PREFERENCES = "book-covers";
     private static final String ONLINE = "online";
-    private static final int MAX_IMAGE_BYTES = 3 * 1024 * 1024;
+    private static final int MAX_IMAGE_BYTES = EmbeddedCover.MAX_IMAGE;
     private static final int MAX_JSON_BYTES = 512 * 1024;
     private static final int MAX_IMAGE_EDGE = 640;
     private static final long MAX_DISK_BYTES = 24 * 1024 * 1024;
     private static final int MAX_DISK_ENTRIES = 256;
-    private static final String MISSING_SUFFIX = ".v4.missing";
+    private static final String MISSING_SUFFIX = ".v5.missing";
     private static final long MISSING_TTL = TimeUnit.HOURS.toMillis(24);
     private static final int DISCOVERY_PER_RENDER = 4;
     private static final int DISCOVERY_PER_WINDOW = 6;
@@ -159,6 +162,8 @@ final class BookCovers {
     private static final String OPEN_SEARCH = "https://openlibrary.org/search.json";
     private static final String OPEN_IMAGE = "https://covers.openlibrary.org/b/";
     private static final String FANT_API = "https://api.fantlab.ru";
+    private static final RateLimit ARCHIVE = new RateLimit(2000);
+    private static final RateLimit GUTENBERG = new RateLimit(2000);
     private static final RateLimit OPEN_LIBRARY = new RateLimit(1200);
     private static final RateLimit OPEN_COVERS = new RateLimit(1200);
     private static final RateLimit FANTLAB = new RateLimit(1200);
@@ -171,6 +176,10 @@ final class BookCovers {
     private final File directory;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ThreadPoolExecutor cacheWorker = worker("cover-cache");
+    private final ThreadPoolExecutor fileWorker = worker("cover-file");
+    // Updated only on cacheWorker. Avoid reparsing the shelf for each visible row.
+    private final Map<String, ShelfFiles.Item> savedBooks = new LinkedHashMap<>();
+    private long shelfRevision = -1;
     private final ThreadPoolExecutor networkWorker = worker("cover-lookup");
     private final ThreadPoolExecutor discoveryWorker = worker("cover-discovery");
     // Background shelves must not spend the allowance of an explicitly opened series or search.
@@ -213,6 +222,67 @@ final class BookCovers {
         return request;
     }
 
+    Request loadSaved(ShelfFiles.Item item, Callback callback) {
+        Request request = new Request();
+        request.runOn(cacheWorker, () -> {
+            Query query = new Query(item.coverTitle, item.author, "", item.language,
+                    Collections.emptyList(), Collections.emptyList(), "", 0);
+            Runnable fallback = () -> loadCachedOrOnline(request, query, false, null, callback, null);
+            if (item.embeddedFormat().isEmpty()) fallback.run();
+            else loadFile(request, item, callback, fallback);
+        });
+        return request;
+    }
+
+    private ShelfFiles.Item savedBook(String workKey) {
+        if (workKey == null) return null;
+        long current = ShelfFiles.revision();
+        if (shelfRevision != current) {
+            savedBooks.clear();
+            for (ShelfFiles.Item item : ShelfFiles.items(app)) {
+                if (item.embeddedFormat().isEmpty() || item.author.isEmpty() || item.coverTitle.isEmpty()) continue;
+                String key = new Query(item.coverTitle, item.author, "", item.language,
+                        Collections.emptyList(), Collections.emptyList(), "", 0).workKey();
+                if (key != null) savedBooks.putIfAbsent(key, item);
+            }
+            shelfRevision = current;
+        }
+        return savedBooks.get(workKey);
+    }
+
+    private void loadFile(Request request, ShelfFiles.Item item, Callback callback, Runnable fallback) {
+        // Keep different saved editions independent even when their titles and authors match.
+        String key = digest("file\n" + item.uri + "\n" + item.savedAt);
+        Bitmap known = cached(key);
+        if (known != null) {
+            reply(request, callback, known);
+            return;
+        }
+        if (missing(key)) {
+            fallback.run();
+            return;
+        }
+        request.runOn(fileWorker, () -> {
+            Bitmap cover = cached(key);
+            if (cover == null && !missing(key)) {
+                try (InputStream input = app.getContentResolver().openInputStream(item.uri)) {
+                    if (input != null) {
+                        byte[] bytes = item.embeddedFormat().equals("epub")
+                                ? EmbeddedCover.epub(input, app.getCacheDir()) : EmbeddedCover.fb2(input);
+                        checkInterrupted();
+                        cover = decode(bytes);
+                        if (cover != null) remember(key, cover, bytes);
+                        else writeCache(key + MISSING_SUFFIX, new byte[0]);
+                    }
+                } catch (IOException | RuntimeException unreadable) {
+                    // Revoked URI grants and broken archives must not block other covers.
+                }
+            }
+            if (cover != null) reply(request, callback, cover);
+            else request.runOn(cacheWorker, fallback);
+        });
+    }
+
     Discovery catalogPreviews() {
         return new Discovery(catalog);
     }
@@ -231,6 +301,15 @@ final class BookCovers {
 
     private void load(Request request, Query query, boolean allowNetwork, Discovery discovery,
                       Callback callback, String originalTitle) {
+        ShelfFiles.Item saved = savedBook(query.workKey());
+        if (saved == null && originalTitle != null) saved = savedBook(query.workKey(normalize(originalTitle)));
+        Runnable fallback = () -> loadCachedOrOnline(request, query, allowNetwork, discovery, callback, originalTitle);
+        if (saved == null) fallback.run();
+        else loadFile(request, saved, callback, fallback);
+    }
+
+    private void loadCachedOrOnline(Request request, Query query, boolean allowNetwork, Discovery discovery,
+                                   Callback callback, String originalTitle) {
         String workKey = query.workKey();
         String key = !query.isbn.isEmpty() ? digest("isbn\n" + query.isbn)
                 : query.originalIsbn.isEmpty() ? workKey : digest("isbn\n" + query.originalIsbn);
@@ -352,7 +431,7 @@ final class BookCovers {
         }
     }
 
-    private static byte[] findCover(Query query) throws IOException {
+    private byte[] findCover(Query query) throws IOException {
         List<Lookup> lookups = new ArrayList<>(4);
         if (query.fantlabEdition > 0) lookups.add(() -> findFantlabImage("edition", query.fantlabEdition));
         if (!query.isbn.isEmpty()) lookups.add(() -> openImage("isbn", query.isbn));
@@ -368,9 +447,14 @@ final class BookCovers {
             Lookup fantlab = query.fantlabWork > 0 ? () -> findFantlabImage("work", query.fantlabWork) : () -> findFantlab(query);
             lookups.add(fantasyFirst ? fantlab : open);
             lookups.add(fantasyFirst ? open : fantlab);
+            if (query.preferredTitle(false).length() >= 3) {
+                lookups.add(() -> findArchive(query));
+                if (!cyrillic(query.preferredTitle(false))) lookups.add(() -> findGutenberg(query));
+            }
         }
         IOException failure = null;
         for (Lookup lookup : lookups) {
+            if (!enabled(app)) throw new InterruptedIOException("Online covers disabled");
             try {
                 byte[] image = lookup.find();
                 if (dimensions(image) != null) return image;
@@ -380,6 +464,59 @@ final class BookCovers {
             }
         }
         if (failure != null) throw failure;
+        return null;
+    }
+
+    private static byte[] findArchive(Query query) throws IOException {
+        String title = normalize(query.preferredTitle(false));
+        if (title.isEmpty()) return null;
+        String search = "mediatype:texts AND title:\"" + title + "\"";
+        Object response = json("https://archive.org/advancedsearch.php?q=" + encode(search)
+                + "&fl%5B%5D=identifier%2Ctitle%2Ccreator&rows=12&output=json", ARCHIVE);
+        if (!(response instanceof JSONObject)) return null;
+        JSONObject page = ((JSONObject) response).optJSONObject("response");
+        String id = page == null ? null : matchArchive(page.optJSONArray("docs"), query);
+        if (id == null) return null;
+        return fetch(URI.create("https://archive.org/services/img/" + id),
+                "archive.org", ARCHIVE, MAX_IMAGE_BYTES, "image/*");
+    }
+
+    static String matchArchive(JSONArray items, Query query) {
+        if (items == null) return null;
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (item == null || !query.matchesTitle(item.optString("title"))) continue;
+            String id = item.optString("identifier");
+            if (!id.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,99}")) continue;
+            Object creator = item.opt("creator");
+            List<String> authors = creator instanceof JSONArray ? strings((JSONArray) creator)
+                    : creator instanceof String ? Collections.singletonList((String) creator) : Collections.emptyList();
+            List<String> names = new ArrayList<>();
+            for (String name : authors) names.add(name.replaceFirst(",\\s*\\d{4}\\s*[-–]\\s*\\d{0,4}\\s*$", ""));
+            if (query.matchesAuthors(names)) return id;
+        }
+        return null;
+    }
+
+    private static byte[] findGutenberg(Query query) throws IOException {
+        URI catalog = URI.create("https://www.gutenberg.org/ebooks/search.opds/?query="
+                + encode(query.preferredTitle(false)));
+        byte[] xml = fetch(catalog, "gutenberg.org", GUTENBERG, MAX_JSON_BYTES, "application/atom+xml");
+        if (xml == null) return null;
+        String id = matchGutenberg(OpdsClient.parse(new ByteArrayInputStream(xml), catalog), query);
+        if (id == null) return null;
+        return fetch(URI.create("https://www.gutenberg.org/cache/epub/" + id + "/pg" + id + ".cover.medium.jpg"),
+                "gutenberg.org", GUTENBERG, MAX_IMAGE_BYTES, "image/*");
+    }
+
+    static String matchGutenberg(OpdsClient.Feed feed, Query query) {
+        for (OpdsClient.Entry entry : feed.entries) {
+            // Gutenberg's search feed uses Atom content for the author byline.
+            String byline = entry.author.isEmpty() ? entry.summary : entry.author;
+            if (!query.matchesTitle(entry.title) || !query.matchesAuthors(splitAuthors(byline))) continue;
+            if (!entry.id.matches("https?://www\\.gutenberg\\.org/ebooks/[1-9][0-9]{0,8}\\.opds")) continue;
+            return entry.id.substring(entry.id.lastIndexOf('/') + 1, entry.id.length() - 5);
+        }
         return null;
     }
 

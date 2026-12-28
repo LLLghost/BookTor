@@ -62,8 +62,8 @@
     <string name="main_paste_link">Paste link</string>
     <string name="main_opds_catalog">OPDS catalog</string>
     <string name="main_enter_address">Enter address</string>
-    <string name="main_load_on_discover_and_in_book_details">Load in the catalog, Discover, series and book details</string>
-    <string name="main_use_cached_covers">Use cached covers</string>
+    <string name="main_load_on_discover_and_in_book_details">Search FantLab, Open Library, Internet Archive and Project Gutenberg</string>
+    <string name="main_use_cached_covers">Use files and cached covers only</string>
     <string name="main_update_in_the_background">Update in the background</string>
     <string name="main_network">Network</string>
     <string name="main_only_while_charging_70">Only while charging</string>

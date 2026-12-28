@@ -26,9 +26,16 @@ final class ShelfFiles {
         final String group;
         final String groupTitle;
         final int track;
+        final long savedAt;
 
         Item(Uri uri, String name, String mime, String coverTitle, String author, String language,
              String group, String groupTitle, int track) {
+            this(uri, name, mime, coverTitle, author, language, group, groupTitle, track, System.currentTimeMillis());
+        }
+
+        private Item(Uri uri, String name, String mime, String coverTitle, String author, String language,
+                     String group, String groupTitle, int track, long savedAt) {
+            this.savedAt = savedAt;
             this.uri = uri;
             this.name = clean(name);
             String type = clean(mime);
@@ -45,12 +52,22 @@ final class ShelfFiles {
             return name.isEmpty() ? UiLanguage.text(R.string.shelf_unnamed_book) : name;
         }
 
+        String embeddedFormat() {
+            if (mime.equals("application/epub+zip")) return "epub";
+            if (mime.equals("application/x-fictionbook+xml")) return "fb2";
+            String ext = BookMedia.extension(SavedNames.normalized(name));
+            return "fb2".equals(ext) || "epub".equals(ext) ? ext : "";
+        }
+
         boolean audio() {
             return mime.startsWith("audio/");
         }
     }
 
     private ShelfFiles() {}
+
+    private static volatile long revision;
+    static long revision() { return revision; }
 
     private static SharedPreferences preferences(Context context) {
         return context.getSharedPreferences("downloads-v2", Context.MODE_PRIVATE);
@@ -124,7 +141,7 @@ final class ShelfFiles {
         try {
             for (Item item : current) {
                 JSONObject row = new JSONObject().put("uri", item.uri.toString())
-                        .put("name", item.name).put("mime", item.mime);
+                        .put("name", item.name).put("mime", item.mime).put("savedAt", item.savedAt);
                 if (!item.coverTitle.isEmpty()) row.put("coverTitle", item.coverTitle);
                 if (!item.author.isEmpty()) row.put("author", item.author);
                 if (!item.language.isEmpty()) row.put("language", item.language);
@@ -134,6 +151,7 @@ final class ShelfFiles {
                 out.put(row);
             }
             preferences(context).edit().putString("files", out.toString()).apply();
+            revision++;
         } catch (JSONException ignored) {
             // The public file still exists if updating the in-app shelf fails.
         }
@@ -150,7 +168,7 @@ final class ShelfFiles {
                 if (content(uri)) {
                     out.add(new Item(uri, row.optString("name"), row.optString("mime"),
                             row.optString("coverTitle"), row.optString("author"), row.optString("language"),
-                            row.optString("group"), row.optString("groupTitle"), row.optInt("track")));
+                            row.optString("group"), row.optString("groupTitle"), row.optInt("track"), row.optLong("savedAt")));
                 }
             }
         } catch (JSONException ignored) {

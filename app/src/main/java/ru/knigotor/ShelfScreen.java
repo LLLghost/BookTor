@@ -5,7 +5,6 @@ import android.app.AlertDialog;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
@@ -338,7 +337,7 @@ final class ShelfScreen {
         poster.addView(cover, new FrameLayout.LayoutParams(-1, -1));
         tile.addView(poster, new LinearLayout.LayoutParams(-1, -2));
         ShelfFiles.Item item = entry.tracks.get(0);
-        if (!item.coverTitle.isEmpty() && !item.author.isEmpty()) {
+        if (!item.embeddedFormat().isEmpty() || (!item.coverTitle.isEmpty() && !item.author.isEmpty())) {
             covers.add(new CoverSlot(item, poster, cover, placeholder));
         }
 
@@ -450,18 +449,17 @@ final class ShelfScreen {
 
         void load() {
             if (loaded || missing || request != null) return;
-            request = BookCovers.get(activity).load(item.coverTitle, item.author, "", item.language,
-                    false, bitmap -> {
-                        request = null;
-                        if (bitmap == null) {
-                            missing = true;
-                            return;
-                        }
-                        loaded = true;
-                        image.setImageBitmap(bitmap);
-                        image.setVisibility(View.VISIBLE);
-                        placeholder.setVisibility(View.INVISIBLE);
-                    });
+            request = BookCovers.get(activity).loadSaved(item, bitmap -> {
+                request = null;
+                if (bitmap == null) {
+                    missing = true;
+                    return;
+                }
+                loaded = true;
+                image.setImageBitmap(bitmap);
+                image.setVisibility(View.VISIBLE);
+                placeholder.setVisibility(View.INVISIBLE);
+            });
         }
 
         void unload() {
@@ -549,14 +547,19 @@ final class ShelfScreen {
     }
 
     private View fallbackCover(Entry entry) {
+        ShelfFiles.Item item = entry.tracks.get(0);
+        if (!entry.audio()) {
+            ImageView jacket = new ImageView(activity);
+            jacket.setScaleType(ImageView.ScaleType.FIT_XY);
+            jacket.setImageDrawable(new BookJacket(item.coverTitle.isEmpty() ? entry.title() : item.coverTitle, item.author));
+            return jacket;
+        }
         LinearLayout page = new LinearLayout(activity);
         page.setOrientation(LinearLayout.VERTICAL);
         page.setGravity(Gravity.CENTER_VERTICAL);
         page.setPadding(dp(11), dp(9), dp(11), dp(9));
-        page.addView(new CoverPlaceholder(entry.audio()), new LinearLayout.LayoutParams(dp(26), dp(26)));
-        ShelfFiles.Item item = entry.tracks.get(0);
-        String display = item.coverTitle.isEmpty() || entry.audio() ? entry.title() : item.coverTitle;
-        TextView title = text(display, 16, appearance.ink, false);
+        page.addView(new Headphones(), new LinearLayout.LayoutParams(dp(26), dp(26)));
+        TextView title = text(entry.title(), 16, appearance.ink, false);
         title.setTypeface(Appearance.serif());
         title.setAutoSizeTextTypeUniformWithConfiguration(13, 17, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         title.setMaxLines(2);
@@ -574,27 +577,17 @@ final class ShelfScreen {
         return page;
     }
 
-    private final class CoverPlaceholder extends View {
+    private final class Headphones extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path pages = new Path();
         private final RectF arc = new RectF(4, 4, 36, 38);
-        private final boolean audio;
 
-        CoverPlaceholder(boolean audio) {
+        Headphones() {
             super(activity);
-            this.audio = audio;
             paint.setColor(appearance.accent);
             paint.setStrokeWidth(2);
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeCap(Paint.Cap.ROUND);
             paint.setStrokeJoin(Paint.Join.ROUND);
-            pages.moveTo(20, 12);
-            pages.cubicTo(15, 8, 8, 7, 4, 9);
-            pages.lineTo(4, 31);
-            pages.cubicTo(9, 29, 14, 30, 20, 34);
-            pages.cubicTo(26, 30, 31, 29, 36, 31);
-            pages.lineTo(36, 9);
-            pages.cubicTo(31, 7, 25, 8, 20, 12);
         }
 
         @Override protected void onDraw(Canvas canvas) {
@@ -603,14 +596,9 @@ final class ShelfScreen {
             canvas.save();
             canvas.translate((getWidth() - size) / 2, (getHeight() - size) / 2);
             canvas.scale(size / 40, size / 40);
-            if (audio) {
-                canvas.drawArc(arc, 180, 180, false, paint);
-                canvas.drawRoundRect(4, 21, 12, 34, 3, 3, paint);
-                canvas.drawRoundRect(28, 21, 36, 34, 3, 3, paint);
-            } else {
-                canvas.drawPath(pages, paint);
-                canvas.drawLine(20, 12, 20, 34, paint);
-            }
+            canvas.drawArc(arc, 180, 180, false, paint);
+            canvas.drawRoundRect(4, 21, 12, 34, 3, 3, paint);
+            canvas.drawRoundRect(28, 21, 36, 34, 3, 3, paint);
             canvas.restore();
         }
     }

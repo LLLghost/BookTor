@@ -1,6 +1,12 @@
 package ru.knigotor;
 
 import android.content.Context;
+import android.net.Uri;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.net.URI;
+import java.util.Base64;
+import ru.knigotor.core.OpdsClient;
 import android.graphics.Bitmap;
 import android.os.Looper;
 
@@ -29,6 +35,53 @@ import static org.robolectric.Shadows.shadowOf;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34)
 public class BookCoversTest {
+    @Test public void savedFileIsUsedOnShelfAndCatalogOffline() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        BookCovers.setEnabled(context, false);
+        BookCovers covers = BookCovers.get(context);
+        Uri uri = Uri.parse("content://books/saved.fb2");
+        Inpx.Book book = book("Сохранённая книга");
+        ByteArrayOutputStream data = new ByteArrayOutputStream();
+        assertTrue(Bitmap.createBitmap(58, 83, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, data));
+        shadowOf(context.getContentResolver()).registerInputStream(uri,
+                EmbeddedCoverTest.fb2("#front", Base64.getEncoder().encodeToString(data.toByteArray())));
+        ShelfFiles.record(context, uri, "saved.fb2", "application/x-fictionbook+xml", book.title, book.author, "ru");
+        CompletableFuture<Bitmap> shelf = new CompletableFuture<>();
+        covers.loadSaved(ShelfFiles.items(context).get(0), shelf::complete);
+        Bitmap artwork = await(shelf);
+        assertNotNull(artwork);
+        assertEquals(58, artwork.getWidth());
+        CompletableFuture<Bitmap> catalog = new CompletableFuture<>();
+        covers.catalogPreviews().load(book, catalog::complete);
+        assertSame(artwork, await(catalog));
+    }
+
+    @Test public void additionalCatalogsRequireBothAuthorAndTitleAndSafeIds() throws Exception {
+        BookCovers.Query query = new BookCovers.Query("The Time Machine", "H. G. Wells", "", "en",
+                Collections.emptyList(), Collections.emptyList(), "", 0);
+        JSONObject row = new JSONObject().put("identifier", "machine01").put("title", "The Time Machine")
+                .put("creator", "Another Author");
+        JSONArray items = new JSONArray().put(row);
+        assertNull(BookCovers.matchArchive(items, query));
+        row.put("creator", new JSONArray().put("Wells, H. G., 1866-1946"));
+        assertEquals("machine01", BookCovers.matchArchive(items, query));
+        row.put("identifier", "../other");
+        assertNull(BookCovers.matchArchive(items, query));
+        String feed = "<feed xmlns='http://www.w3.org/2005/Atom'><entry>"
+                + "<id>https://www.gutenberg.org/ebooks/35.opds</id><title>The Time Machine</title>"
+                + "<content type='text'>H. G. Wells</content><link type='application/atom+xml;profile=opds-catalog'"
+                + " rel='subsection' href='/ebooks/35.opds'/></entry></feed>";
+        assertEquals("35", BookCovers.matchGutenberg(parse(feed), query));
+        assertNull(BookCovers.matchGutenberg(parse(feed.replace("Wells", "Other")), query));
+        assertNull(BookCovers.matchGutenberg(parse(feed.replace("Time Machine", "Time")), query));
+        assertNull(BookCovers.matchGutenberg(parse(feed.replace("www.gutenberg.org", "example.org")), query));
+    }
+
+    private static OpdsClient.Feed parse(String xml) throws Exception {
+        return OpdsClient.parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)),
+                URI.create("https://www.gutenberg.org/ebooks/search.opds/"));
+    }
+
     @Test public void cardAndPreviewsReuseAnIsbnCoverOfflineWithoutMixingStandaloneAndCollection() throws Exception {
         Context context = RuntimeEnvironment.getApplication();
         BookCovers.setEnabled(context, false);
