@@ -4,6 +4,8 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.os.Looper;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
@@ -14,6 +16,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.Collections;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
@@ -82,6 +85,52 @@ public class BookCoversTest {
         assertFalse(covers.seriesPreviews().reserve("row6"));
         for (int i = 7; i < 12; i++) assertTrue(series.reserve("row" + i));
         assertFalse(covers.seriesPreviews().reserve("extra"));
+    }
+
+    @Test public void initialCatalogHasIndependentRollingBudgetAndCanContinueAfterScrolling() {
+        BookCovers covers = BookCovers.get(RuntimeEnvironment.getApplication());
+        BookCovers.Discovery shelves = covers.discovery();
+        BookCovers.Discovery catalog = covers.catalogPreviews();
+        for (int i = 0; i < 4; i++) assertTrue(shelves.reserve("cover-" + i));
+        for (int i = 0; i < 24; i++) assertTrue(catalog.reserve("cover-" + i));
+        assertFalse(catalog.reserve("over-limit"));
+        assertTrue(covers.searchPreviews().reserve("cover-0"));
+        shadowOf(Looper.getMainLooper()).idleFor(121, TimeUnit.SECONDS);
+        assertTrue(catalog.reserve("another-page"));
+    }
+
+    private static JSONObject record(int id, String title, String author, int image) throws Exception {
+        return new JSONObject().put("key", "/works/OL" + id + "W").put("title", title)
+                .put("author_name", new JSONArray().put(author)).put("cover_i", image);
+    }
+
+    @Test public void exactIllustratedEditionsWinOverDuplicatesAndAmbiguousAlternatives() throws Exception {
+        BookCovers.Query query = new BookCovers.Query("Sun and Moon", "Example Anne", "", "en",
+                Collections.emptyList(), Collections.emptyList(), "", 0);
+        JSONArray rows = new JSONArray()
+                .put(record(1, "Sun and Moon", "Anne Other", 10))
+                .put(record(2, "Sun and Moon", "Anne Example", 0))
+                .put(record(3, "Anthology", "Anne Example", 30)
+                        .put("alternative_title", new JSONArray().put("Sun and Moon")))
+                .put(record(4, "Moon stories", "Anne Example", 40)
+                        .put("alternative_title", new JSONArray().put("Sun and Moon")));
+        assertEquals(0, BookCovers.matchOpenLibrary(rows, query));
+        rows.put(record(5, "Sun & Moon", "Anne Example", 50)
+                .put("author_name", new JSONArray().put("Anne Example").put("Example Anne")));
+        rows.put(record(6, "Sun and Moon", "Anne Example", 60));
+        assertEquals(50, BookCovers.matchOpenLibrary(rows, query));
+    }
+
+    @Test public void translatedCatalogTitlesAndAuthorAliasesAreScopedToTheBook() {
+        Inpx.Book book = new Inpx.Book("Поўня[Full Moon - be]", "Иванов Пётр Сергеевич", "", "sf", "be",
+                "books.zip", "1.fb2", 100);
+        BookMetadataHints hints = BookMetadataHints.forCover(book, null);
+        assertTrue(hints.titles.contains("Full Moon"));
+        assertTrue(hints.authors.contains("Пётр Иванов"));
+        assertFalse(BookMetadataHints.forBook(book, null).titles.contains("Full Moon"));
+        Inpx.Book other = new Inpx.Book("Гары Потэр і вязень Азкабана", "Другой Автор", "", "sf", "be",
+                "books.zip", "2.fb2", 100);
+        assertTrue(BookMetadataHints.forCover(other, null).authors.isEmpty());
     }
 
     private static Bitmap await(CompletableFuture<Bitmap> result) throws Exception {

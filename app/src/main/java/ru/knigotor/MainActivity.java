@@ -533,6 +533,10 @@ public final class MainActivity extends Activity {
         if (discoveryList != null) discoveryList.dismiss();
         if (sourcePicker != null) sourcePicker.dismiss();
         cancelDiscoveryCovers();
+        for (int i = 0; list != null && i < list.getChildCount(); i++) {
+            Object tag = list.getChildAt(i).getTag();
+            if (tag instanceof BookRow) ((BookRow) tag).cancel();
+        }
         shelfScreen.close();
         cancelAnnotationTask();
         if (running != null) running.cancel();
@@ -683,9 +687,12 @@ public final class MainActivity extends Activity {
         list.setItemsCanFocus(false);
         list.setPadding(dp(20), dp(5), dp(20), dp(8));
         list.setClipToPadding(false);
-        catalogPreviews = query.isEmpty() ? BookCovers.get(this).discovery() : BookCovers.get(this).searchPreviews();
+        catalogPreviews = query.isEmpty() ? BookCovers.get(this).catalogPreviews() : BookCovers.get(this).searchPreviews();
         adapter = new BookAdapter();
         list.setAdapter(adapter);
+        list.setRecyclerListener(row -> {
+            if (row.getTag() instanceof BookRow) ((BookRow) row.getTag()).cancel();
+        });
         list.setOnItemClickListener((parent, view, position, id) -> {
             if (position < books.size()) chooseDownload(books.get(position));
         });
@@ -1026,7 +1033,7 @@ public final class MainActivity extends Activity {
         feature.setGravity(Gravity.CENTER_VERTICAL);
         feature.setPadding(dp(16), dp(16), dp(16), dp(16));
         feature.setBackground(new RippleDrawable(ColorStateList.valueOf(0x2affffff), appearance.hero(dp(22), dp(1)), null));
-        ImageView image = discoveryCover(hit, covers, 25);
+        ImageView image = discoveryCover(hit, covers);
         feature.addView(image, new LinearLayout.LayoutParams(dp(94), dp(136)));
         LinearLayout copy = vertical();
         LinearLayout.LayoutParams copyWidth = new LinearLayout.LayoutParams(0, -2, 1);
@@ -1081,7 +1088,7 @@ public final class MainActivity extends Activity {
             LinearLayout tile = vertical();
             tile.setBackground(new RippleDrawable(ColorStateList.valueOf(appearance.ripple), null,
                     round(Color.WHITE, 11, 0)));
-            ImageView cover = discoveryCover(hit, index < 3 ? online : null, 31);
+            ImageView cover = discoveryCover(hit, index < 3 ? online : null);
             tile.addView(cover, new LinearLayout.LayoutParams(-1, dp(150)));
             TextView titleView = label(hit.workTitle, 13, appearance.ink, true);
             titleView.setMaxLines(2);
@@ -1109,14 +1116,11 @@ public final class MainActivity extends Activity {
         addTop(body, horizontalStrip(tiles), 3);
     }
 
-    private ImageView discoveryCover(CatalogSearch.Hit hit, BookCovers.Discovery online, int padding) {
-        ImageView cover = coverPlaceholder(padding);
+    private ImageView discoveryCover(CatalogSearch.Hit hit, BookCovers.Discovery online) {
+        ImageView cover = coverPlaceholder();
+        cover.setImageDrawable(new BookJacket(hit.workTitle, hit.book.author));
         BookCovers.Callback loaded = bitmap -> {
-            if (bitmap == null) return;
-            cover.setPadding(0, 0, 0, 0);
-            cover.setColorFilter(null);
-            cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            cover.setImageBitmap(bitmap);
+            if (bitmap != null) cover.setImageBitmap(bitmap);
         };
         BookCovers.Request request = online == null
                 ? BookCovers.get(this).cachedBook(hit.book, loaded)
@@ -2000,7 +2004,7 @@ public final class MainActivity extends Activity {
 
     private void resetSearch(boolean delay) {
         cardRequest++;
-        catalogPreviews = query.isEmpty() ? BookCovers.get(this).discovery() : BookCovers.get(this).searchPreviews();
+        catalogPreviews = query.isEmpty() ? BookCovers.get(this).catalogPreviews() : BookCovers.get(this).searchPreviews();
         restoreCatalogFirst = -1;
         main.removeCallbacks(searchDebounce);
         pager.reset(catalogSize > 0);
@@ -3312,11 +3316,12 @@ public final class MainActivity extends Activity {
         return strip;
     }
 
-    private ImageView coverPlaceholder(int padding) {
-        ImageView image = icon(R.drawable.ic_nav_shelf, appearance.muted);
-        image.setBackground(round(appearance.raised, 10, appearance.surfaceOutline));
+    private ImageView coverPlaceholder() {
+        ImageView image = new ImageView(this);
+        image.setBackground(round(appearance.raised, 5, appearance.surfaceOutline));
         image.setClipToOutline(true);
-        image.setPadding(dp(padding), dp(padding), dp(padding), dp(padding));
+        image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         return image;
     }
 
@@ -3360,6 +3365,12 @@ public final class MainActivity extends Activity {
         Inpx.Book shown;
         BookCovers.Request request;
 
+        void cancel() {
+            if (request != null) request.cancel();
+            request = null;
+            shown = null;
+        }
+
         BookRow(ImageView cover, TextView title, TextView detail, TextView score) {
             this.cover = cover;
             this.title = title;
@@ -3384,7 +3395,7 @@ public final class MainActivity extends Activity {
                 wrapper = horizontal();
                 wrapper.setPadding(dp(1), dp(11), dp(1), dp(11));
                 wrapper.setGravity(Gravity.CENTER_VERTICAL);
-                ImageView cover = coverPlaceholder(9);
+                ImageView cover = coverPlaceholder();
                 LinearLayout.LayoutParams coverSpace = new LinearLayout.LayoutParams(dp(46), dp(66));
                 coverSpace.rightMargin = dp(13);
                 wrapper.addView(cover, coverSpace);
@@ -3410,19 +3421,14 @@ public final class MainActivity extends Activity {
             CatalogDb.Rating rating = hit == null ? null : hit.rating;
             String displayTitle = hit == null ? book.title : hit.workTitle;
             rowViews.title.setText(displayTitle);
-            if (rowViews.request != null) rowViews.request.cancel();
-            rowViews.shown = book;
-            rowViews.cover.setImageResource(R.drawable.ic_nav_shelf);
-            rowViews.cover.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-            rowViews.cover.setColorFilter(appearance.muted);
-            rowViews.cover.setPadding(dp(9), dp(9), dp(9), dp(9));
-            rowViews.request = catalogPreviews.load(book, bitmap -> {
-                if (rowViews.shown != book || bitmap == null) return;
-                rowViews.cover.setColorFilter(null);
-                rowViews.cover.setPadding(0, 0, 0, 0);
-                rowViews.cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                rowViews.cover.setImageBitmap(bitmap);
-            });
+            if (rowViews.shown != book) {
+                rowViews.cancel();
+                rowViews.shown = book;
+                rowViews.cover.setImageDrawable(new BookJacket(displayTitle, book.author));
+                rowViews.request = catalogPreviews.load(book, bitmap -> {
+                    if (rowViews.shown == book && bitmap != null) rowViews.cover.setImageBitmap(bitmap);
+                });
+            }
             String authorSeries = BookMedia.audio(book) ? text(R.string.main_audio) : "";
             if (!book.author.isEmpty()) {
                 if (!authorSeries.isEmpty()) authorSeries += " · ";

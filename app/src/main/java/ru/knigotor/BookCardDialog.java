@@ -801,14 +801,10 @@ final class BookCardDialog {
             coverTitle = title;
             coverIsbn = isbn;
             if (coverRequest != null) coverRequest.cancel();
-            cover.setImageResource(R.drawable.ic_nav_shelf);
-            cover.setColorFilter(appearance.heroMuted);
-            cover.setPadding(dp(22), dp(36), dp(22), dp(36));
+            cover.setImageDrawable(new BookJacket(title, book.author));
             int request = ++coverGeneration;
             coverRequest = BookCovers.get(activity).loadBook(book, isbn, null, bitmap -> {
                 if (active != this || request != coverGeneration || bitmap == null) return;
-                cover.clearColorFilter();
-                cover.setPadding(0, 0, 0, 0);
                 cover.setImageBitmap(bitmap);
                 coverChanged.run();
             });
@@ -1353,6 +1349,7 @@ final class BookCardDialog {
                     cover.setRotation(i == 0 ? -8 : 10);
                     cover.setTranslationX(dp(i == 0 ? 13 : -12));
                 }
+                cover.setImageDrawable(new BookJacket(book.title, book.author));
                 stack.addView(cover, art);
                 BookCovers.Request request = BookCovers.get(activity).loadBook(book,
                         anchor.book.sameBook(book) ? anchor.choices.isbn : "", previews, bitmap -> {
@@ -1545,7 +1542,7 @@ final class BookCardDialog {
                         + group.title + (caption.isEmpty() ? "" : ", " + caption)
                         + (current ? ", " + text(R.string.book_series_current_accessibility) : ""));
                 cell.cancel();
-                cell.cover.setImageDrawable(null);
+                cell.cover.setImageDrawable(new BookJacket(group.title, book.author));
                 int token = ++cell.generation;
                 cell.request = BookCovers.get(activity).loadBook(book,
                         anchor.book.sameBook(book) ? anchor.choices.isbn : "", previews, bitmap -> {

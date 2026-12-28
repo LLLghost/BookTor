@@ -3,7 +3,10 @@ package ru.knigotor;
 import ru.knigotor.core.Inpx;
 import ru.knigotor.core.SeriesOrder;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.Collections;
 import java.util.List;
 
@@ -29,6 +32,46 @@ final class BookMetadataHints {
         this.titles = titles;
         this.authors = authors;
         this.fantlabUrl = fantlabUrl;
+    }
+
+    private static final Pattern TRANSLATED = Pattern.compile("^(.+?)\\s*\\[([^\\[\\]]+)\\s+-\\s+[a-z]{2,3}\\]$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PATRONYMIC = Pattern.compile("(?iu)^([а-яё-]+) ([а-яё-]+) [а-яё-]+(?:ович|евич|овна|евна)$");
+    // Edition titles used for artwork only, never for merging books or choosing a download.
+    private static final String[][] POTTER = {
+            {"Гары Потэр і філасофскі камень", "Гарри Поттер и философский камень", "Harry Potter and the Philosopher's Stone"},
+            {"Гары Потэр і таемны пакой", "Гарри Поттер и Тайная комната", "Harry Potter and the Chamber of Secrets"},
+            {"Гары Потэр і вязень Азкабана", "Гарри Поттер и узник Азкабана", "Harry Potter and the Prisoner of Azkaban"},
+            {"Гары Потэр і келіх агню", "Гарри Поттер и Кубок огня", "Harry Potter and the Goblet of Fire"},
+            {"Гары Потэр і Ордэн Фенікса", "Гарри Поттер и Орден Феникса", "Harry Potter and the Order of the Phoenix"},
+            {"Гары Потэр і Прынц-паўкроўка", "Гарри Поттер и Принц-полукровка", "Harry Potter and the Half-Blood Prince"},
+            {"Гары Потэр і Дары Смерці", "Гарри Поттер и Дары Смерти", "Harry Potter and the Deathly Hallows"}
+    };
+
+    static BookMetadataHints forCover(Inpx.Book book, String isbn) {
+        BookMetadataHints known = forBook(book, isbn);
+        if (!known.fantlabUrl.isEmpty() || !known.authors.isEmpty() || WorkIdentity.of("", book).collection) return known;
+        List<String> titles = new ArrayList<>(known.titles);
+        List<String> authors = new ArrayList<>();
+        Matcher translated = TRANSLATED.matcher(book.title);
+        if (translated.matches()) {
+            titles.add(translated.group(1).trim());
+            titles.add(translated.group(2).trim());
+        }
+        Matcher name = PATRONYMIC.matcher(book.author);
+        if (name.matches()) authors.add(name.group(2) + " " + name.group(1));
+        String author = CatalogDb.normalize(book.author);
+        if (author.equals("рид майн") || author.equals("майн рид")) authors.add("Mayne Reid");
+        if (author.equals("лао шэ") || author.equals("лао ше")) authors.add("Lao She");
+        if (author.equals("роулинг джоан") || author.equals("джоан роулинг") || author.equals("j k rowling")) {
+            for (String[] aliases : POTTER) {
+                if (Arrays.stream(aliases).noneMatch(book.title::equalsIgnoreCase)) continue;
+                titles.addAll(Arrays.asList(aliases));
+                authors.add("J. K. Rowling");
+                authors.add("Дж. К. Роулинг");
+                break;
+            }
+        }
+        return new BookMetadataHints(titles, authors, "");
     }
 
     static BookMetadataHints forBook(Inpx.Book book, String isbn) {

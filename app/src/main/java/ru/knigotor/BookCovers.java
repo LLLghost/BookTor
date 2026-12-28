@@ -130,7 +130,7 @@ final class BookCovers {
         request.runOn(cacheWorker, () -> {
             SeriesOrder.CollectionEdition edition = SeriesOrder.confirmedCollection(book, isbn);
             String title = coverTitle(book, edition);
-            BookMetadataHints hints = allowNetwork && enabled(app) ? BookMetadataHints.forBook(book, isbn) : null;
+            BookMetadataHints hints = allowNetwork && enabled(app) ? BookMetadataHints.forCover(book, isbn) : null;
             Query query = new Query(title, book.author, isbn, book.language,
                     hints == null ? Collections.emptyList() : hints.titles,
                     hints == null ? Collections.emptyList() : hints.authors,
@@ -147,7 +147,7 @@ final class BookCovers {
     private static final int MAX_IMAGE_EDGE = 640;
     private static final long MAX_DISK_BYTES = 24 * 1024 * 1024;
     private static final int MAX_DISK_ENTRIES = 256;
-    private static final String MISSING_SUFFIX = ".v3.missing";
+    private static final String MISSING_SUFFIX = ".v4.missing";
     private static final long MISSING_TTL = TimeUnit.HOURS.toMillis(24);
     private static final int DISCOVERY_PER_RENDER = 4;
     private static final int DISCOVERY_PER_WINDOW = 6;
@@ -174,6 +174,9 @@ final class BookCovers {
     private final ThreadPoolExecutor networkWorker = worker("cover-lookup");
     private final ThreadPoolExecutor discoveryWorker = worker("cover-discovery");
     // Background shelves must not spend the allowance of an explicitly opened series or search.
+    // Catalog rows are bound as the user scrolls. A render lasts until the next search.
+    // Use a rolling limit instead of permanently cutting off all but the first rows.
+    private final LookupBudget catalog = new LookupBudget(Integer.MAX_VALUE, 24);
     private final LookupBudget shelves = new LookupBudget(DISCOVERY_PER_RENDER, DISCOVERY_PER_WINDOW);
     private final LookupBudget searches = new LookupBudget(DISCOVERY_PER_RENDER, DISCOVERY_PER_WINDOW);
     private final LookupBudget series = new LookupBudget(12, 12);
@@ -208,6 +211,10 @@ final class BookCovers {
         request.runOn(cacheWorker, () -> load(request, new Query(title, author, isbn, language,
                 Collections.emptyList(), Collections.emptyList(), "", 0), allowNetwork, null, callback, null));
         return request;
+    }
+
+    Discovery catalogPreviews() {
+        return new Discovery(catalog);
     }
 
     Discovery discovery() {
@@ -356,7 +363,7 @@ final class BookCovers {
             if (!query.originalIsbn.equals(query.isbn)) lookups.add(() -> openImage("isbn", query.originalIsbn));
             lookups.add(() -> findFantlabImage("work", 994841));
         } else if (query.fantlabEdition == 0 && !query.titleKey.isEmpty() && !query.authorKeys.isEmpty()) {
-            boolean fantasyFirst = query.fantlabWork > 0 || cyrillic(query.title) || cyrillic(query.author);
+            boolean fantasyFirst = query.fantlabWork > 0 || cyrillic(query.preferredTitle(false));
             Lookup open = () -> findOpenLibrary(query);
             Lookup fantlab = query.fantlabWork > 0 ? () -> findFantlabImage("work", query.fantlabWork) : () -> findFantlab(query);
             lookups.add(fantasyFirst ? fantlab : open);
@@ -441,8 +448,11 @@ final class BookCovers {
     }
 
     private static byte[] findOpenLibrary(Query query) throws IOException {
+        // Open Library indexes ampersands and the word "and" differently. Search
+        // without the conjunction, then verify the complete title and all authors.
+        String title = query.preferredTitle(false).replaceAll("(?i) and ", " & ");
         String url = OPEN_SEARCH + "?limit=15&fields=key,title,alternative_title,author_name,cover_i"
-                + "&title=" + encode(query.preferredTitle(false)) + "&author=" + encode(query.preferredAuthor(false));
+                + "&title=" + encode(title) + "&author=" + encode(query.preferredAuthor(false));
         if (!query.language.isEmpty()) url += "&lang=" + query.language;
         Object data = json(url, OPEN_LIBRARY);
         if (!(data instanceof JSONObject)) throw new IOException("Invalid Open Library search response");
@@ -452,29 +462,34 @@ final class BookCovers {
         return cover > 0 ? openImage("id", Long.toString(cover)) : null;
     }
 
-    private static long matchOpenLibrary(JSONArray works, Query query) {
+    static long matchOpenLibrary(JSONArray works, Query query) {
         String match = null;
         long cover = 0;
+        boolean ambiguous = false;
         for (int index = 0; index < works.length(); index++) {
             JSONObject work = works.optJSONObject(index);
-            if (work == null || !query.matchesAuthors(strings(work.optJSONArray("author_name")))) {
-                continue;
-            }
+            if (work == null || work.optLong("cover_i", 0) <= 0) continue;
             String key = work.optString("key");
             if (!OL_WORK.matcher(key).matches()) continue;
-            if (!query.matchesTitle(work.optString("title"))) {
-                boolean matchAlternative = false;
-                for (String alternative : strings(work.optJSONArray("alternative_title"))) {
-                    if (query.matchesTitle(alternative)) matchAlternative = true;
-                }
-                if (!matchAlternative) continue;
+            List<String> authors = strings(work.optJSONArray("author_name"));
+            if (!query.matchesAuthors(authors)) {
+                // Some records list the same author twice in opposite name order.
+                if (authors.size() < 2 || authorKeys(authors).size() != 1
+                        || !query.matchesAuthors(Collections.singletonList(authors.get(0)))) continue;
             }
-            String workId = key.substring(key.lastIndexOf('/') + 1);
-            if (match != null && !match.equals(workId)) return 0;
-            match = workId;
-            if (cover <= 0) cover = work.optLong("cover_i", 0);
+            // Duplicate work IDs are common. Prefer the first illustrated exact match
+            // in provider order, but keep rejecting ambiguous alternative titles.
+            if (query.matchesTitle(work.optString("title"))) return work.optLong("cover_i");
+            for (String alternative : strings(work.optJSONArray("alternative_title"))) {
+                if (!query.matchesTitle(alternative)) continue;
+                String workId = key.substring(key.lastIndexOf('/') + 1);
+                if (match != null && !match.equals(workId)) ambiguous = true;
+                match = workId;
+                cover = work.optLong("cover_i");
+                break;
+            }
         }
-        return cover;
+        return ambiguous ? 0 : cover;
     }
 
     private static byte[] openImage(String kind, String value) throws IOException {
@@ -697,7 +712,7 @@ final class BookCovers {
         }
     }
 
-    private static final class Query {
+    static final class Query {
         final String title;
         final String author;
         final String language;
@@ -722,7 +737,7 @@ final class BookCovers {
             authorKeys = authorKeys(splitAuthors(this.author));
             titles = candidates(this.title, titleAliases);
             authors = candidates(this.author, authorAliases);
-            for (String candidate : titles) acceptedTitles.add(normalize(candidate));
+            for (String candidate : titles) acceptedTitles.add(titleMatchKey(candidate));
             originalIsbn = knownOriginalEdition(titleKey, authorKeys);
             URI work = https(verifiedFantlabWorkUrl);
             fantlabWork = work != null && ("fantlab.ru".equalsIgnoreCase(work.getHost())
@@ -745,8 +760,12 @@ final class BookCovers {
             return digest(key + "\n" + fantlabWork + "\n" + String.join("\n", titles) + "\n" + String.join("\n", authors));
         }
 
+        private static String titleMatchKey(String title) {
+            return normalize(title.replace("&", " and "));
+        }
+
         boolean matchesTitle(String title) {
-            return acceptedTitles.contains(normalize(title));
+            return acceptedTitles.contains(titleMatchKey(title));
         }
 
         boolean matchesAuthors(List<String> names) {
