@@ -98,7 +98,7 @@ public final class MainActivity extends Activity {
     private static final int TAB_SHELF = 2;
     private static final int PAGE_SETTINGS = 1;
     private static final int PAGE_SOURCES = 2;
-    private static final int RATINGS_BATCH_SIZE = 12;
+    private static final String LIST_RATINGS = "online-list-ratings";
     private static final long RATING_RECHECK = 30L * 24 * 60 * 60 * 1000;
     private static final long UNRATED_RECHECK = 7L * 24 * 60 * 60 * 1000;
     private static final long MAX_INDEX_BYTES = 256L * 1024 * 1024;
@@ -195,6 +195,12 @@ public final class MainActivity extends Activity {
     private ImageButton randomButton;
     private ImageButton addSourceButton;
     private Button ratingsButton;
+    private java.util.concurrent.Future<?> listRatingTask;
+    private int listRatingGeneration;
+    private boolean ratingPassPending = true;
+    private boolean catalogScrolling;
+    private boolean catalogStarted;
+    private final Runnable autoRatings = () -> loadRatings(false);
     private LinearLayout browseActions;
     private HorizontalScrollView filterStrip;
     private TextView activeFilters;
@@ -281,6 +287,8 @@ public final class MainActivity extends Activity {
     protected void onStart() {
         super.onStart();
         automaticIndex.activityStarted(this);
+        catalogStarted = true;
+        scheduleListRatings();
         if (pendingLaunchTorrent) {
             pendingLaunchTorrent = false;
             openTorrentIntent(getIntent());
@@ -289,6 +297,8 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onStop() {
+        catalogStarted = false;
+        stopListRatings();
         automaticIndex.activityStopped(this);
         super.onStop();
     }
@@ -420,12 +430,13 @@ public final class MainActivity extends Activity {
             if (generation != offlineRatingGeneration.get()) return;
             OpenLibraryRatings data = OpenLibraryRatings.get(this);
             try {
-                if (data.current() == null) return;
+                boolean starter = data.current() == null;
                 long updated = 0;
                 for (CatalogSearch.Source source : sources) {
                     if (Thread.currentThread().isInterrupted()) break;
                     // Allow a started scan to complete even if an indexing status event changes the generation.
-                    updated += data.applyTo(source.database, source.sourceKey, () -> true, n -> {}).matched;
+                    updated += starter ? data.applyStarter(source.database, source.sourceKey)
+                            : data.applyTo(source.database, source.sourceKey, () -> true, n -> {}).matched;
                 }
                 if (updated > 0) refreshRatingList();
             } catch (IOException | RuntimeException unavailable) {
@@ -446,6 +457,7 @@ public final class MainActivity extends Activity {
     }
 
     private void setIndexedSources(List<IndexedSource> entries) {
+        stopListRatings();
         indexedSources = entries;
         countActiveCatalogues();
         updateBrowseControls();
@@ -649,7 +661,14 @@ public final class MainActivity extends Activity {
         addTop(controls, activeFilters, 4);
         ratingsButton = button(text(R.string.main_refresh_ratings_in_this_list), false);
         ratingsButton.setMinHeight(dp(48));
-        ratingsButton.setOnClickListener(view -> loadRatings());
+        ratingsButton.setOnClickListener(view -> {
+            if (listRatingTask == null) loadRatings(true);
+            else {
+                stopListRatings();
+                ratingPassPending = false;
+                resetSearchPreservingPosition();
+            }
+        });
         addTop(controls, ratingsButton, 3);
         catalogPane.addView(controls);
 
@@ -697,7 +716,14 @@ public final class MainActivity extends Activity {
             if (position < books.size()) chooseDownload(books.get(position));
         });
         list.setOnScrollListener(new AbsListView.OnScrollListener() {
-            @Override public void onScrollStateChanged(AbsListView view, int state) {}
+            @Override public void onScrollStateChanged(AbsListView view, int state) {
+                catalogScrolling = state != SCROLL_STATE_IDLE;
+                if (catalogScrolling) main.removeCallbacks(autoRatings);
+                else {
+                    ratingPassPending = true;
+                    scheduleListRatings();
+                }
+            }
             @Override public void onScroll(AbsListView view, int first, int visible, int total) {
                 if (visible > 0 && first + visible >= total - 8 && !books.isEmpty()) loadPage();
             }
@@ -786,6 +812,8 @@ public final class MainActivity extends Activity {
         cancelDiscoveryCovers();
         shelfScreen.close();
         boolean primary = auxiliaryPage == 0;
+        if (!primary || tab != TAB_CATALOG) stopListRatings();
+        else scheduleListRatings();
         if (!primary || tab != TAB_DISCOVER) discoveryInput = null;
         mainHeader.setVisibility(primary ? View.VISIBLE : View.GONE);
         updateNavigationVisibility();
@@ -1381,6 +1409,13 @@ public final class MainActivity extends Activity {
         options.setPadding(dp(22), dp(10), dp(22), dp(6));
         options.addView(label(text(R.string.ol_download_description), 14, appearance.ink, false));
         addTop(options, label(state, 13, appearance.muted, false), 10);
+        Switch inList = new Switch(this);
+        inList.setText(R.string.main_online_list_ratings);
+        inList.setMinHeight(dp(54));
+        inList.setChecked(preferences.getBoolean(LIST_RATINGS, true));
+        inList.setOnCheckedChangeListener((button, enabled) ->
+                preferences.edit().putBoolean(LIST_RATINGS, enabled).apply());
+        addTop(options, inList, 10);
         Switch auto = new Switch(this);
         auto.setText(R.string.ol_auto_wifi);
         auto.setMinHeight(dp(54));
@@ -1995,7 +2030,7 @@ public final class MainActivity extends Activity {
     private void resetSearchPreservingPosition() {
         int first = firstVisibleBook();
         int top = firstBookOffset();
-        resetSearch(false);
+        resetSearch(false, true);
         restoreCatalogFirst = first;
         restoreCatalogTop = top;
     }
@@ -2003,6 +2038,11 @@ public final class MainActivity extends Activity {
     private BookCovers.Discovery catalogPreviews;
 
     private void resetSearch(boolean delay) {
+        resetSearch(delay, false);
+    }
+
+    private void resetSearch(boolean delay, boolean preserveRatings) {
+        if (!preserveRatings) stopListRatings();
         cardRequest++;
         catalogPreviews = query.isEmpty() ? BookCovers.get(this).catalogPreviews() : BookCovers.get(this).searchPreviews();
         restoreCatalogFirst = -1;
@@ -2043,6 +2083,7 @@ public final class MainActivity extends Activity {
                     restoreCatalogFirst = -1;
                 }
             }
+            scheduleListRatings();
         }, error -> {
             Log.e("KnigoTorrent", "Catalog search", error);
             showResults();
@@ -2403,41 +2444,75 @@ public final class MainActivity extends Activity {
         return String.join(" ", terms);
     }
 
-    private void loadRatings() {
-        if (running != null || catalogSize == 0) return;
-        dismissKeyboard();
-        List<CatalogSearch.Source> targets = searchSources();
+    private boolean showingRatings() {
+        return catalogStarted && tab == TAB_CATALOG && auxiliaryPage == 0
+                && sortOrder == CatalogDb.ORDER_RATING && !books.isEmpty() && !catalogScrolling;
+    }
+
+    private void scheduleListRatings() {
+        if (!ratingPassPending || listRatingTask != null || !showingRatings()) return;
+        main.removeCallbacks(autoRatings);
+        main.postDelayed(autoRatings, 750);
+    }
+
+    private void stopListRatings() {
+        main.removeCallbacks(autoRatings);
+        listRatingGeneration++;
+        if (listRatingTask != null) listRatingTask.cancel(true);
+        listRatingTask = null;
+        ratingPassPending = true;
+        ratingsButton.setText(R.string.main_refresh_ratings_in_this_list);
+    }
+
+    private void loadRatings(boolean manual) {
+        if (listRatingTask != null || running != null || !showingRatings()) return;
+        if (!manual && (!ratingPassPending || !preferences.getBoolean(LIST_RATINGS, true))) return;
+        main.removeCallbacks(autoRatings);
+        ratingPassPending = false;
+        android.net.ConnectivityManager manager = getSystemService(android.net.ConnectivityManager.class);
+        if (manager == null || manager.getActiveNetwork() == null) {
+            ratingsButton.setText(R.string.main_ratings_offline);
+            return;
+        }
+        int first = Math.max(0, firstVisibleBook());
+        List<CatalogSearch.Hit> page = new ArrayList<>();
+        for (int i = first; i < books.size() && i < first + 60; i++) page.add(bookHits.get(books.get(i)));
+        List<CatalogSearch.Source> sources = manual ? searchSources() : Collections.emptyList();
         CatalogSearch.Query criteria = searchCriteria(sortOrder);
-        run(text(R.string.main_looking_up_ratings), task -> {
-            Map<CatalogSearch.Source, List<Inpx.Book>> candidates = new LinkedHashMap<>();
-            for (CatalogSearch.Source target : targets) {
-                TorrentRanges.checkInterrupted();
-                List<Inpx.Book> unchecked = target.database.unrated(target.sourceKey, criteria.text, criteria.author,
-                        criteria.language, criteria.genre, criteria.excluded, criteria.media, RATINGS_BATCH_SIZE);
-                if (!unchecked.isEmpty()) candidates.put(target, unchecked);
-            }
-            int found = 0;
-            int done = 0;
+        int generation = ++listRatingGeneration;
+        ratingsButton.setText(R.string.main_looking_up_ratings);
+        CatalogRatingBatch batch = new CatalogRatingBatch();
+        boolean[] firstShown = {false};
+        listRatingTask = workers.ratingRequests.submit(() -> {
             try {
-                for (int position = 0; position < RATINGS_BATCH_SIZE && done < RATINGS_BATCH_SIZE; position++) {
-                    for (Map.Entry<CatalogSearch.Source, List<Inpx.Book>> entry : candidates.entrySet()) {
-                        if (done == RATINGS_BATCH_SIZE) break;
-                        if (position >= entry.getValue().size()) continue;
-                        TorrentRanges.checkInterrupted();
-                        Inpx.Book candidate = entry.getValue().get(position);
-                        task.update(text(R.string.main_checking_ratings) + candidate.title);
-                        CatalogSearch.Source target = entry.getKey();
-                        CatalogDb.Rating rating = BookRatings.fetch(bookDetails, target.sourceKey, candidate, null);
-                        target.database.saveRating(target.sourceKey, rating);
-                        if (rating.score != null) found++;
-                        done++;
-                    }
-                }
-            } finally {
-                if (done > 0) refreshRatingList();
+                batch.run(page, sources, criteria,
+                        (key, book) -> BookRatings.fetch(bookDetails, key, book, null),
+                        (position, total) -> {
+                            int found = batch.found;
+                            post(() -> {
+                                if (generation != listRatingGeneration) return;
+                                ratingsButton.setText(text(R.string.main_checking_ratings, position, total, found));
+                                if (!firstShown[0] && found > 0 && !catalogScrolling && firstVisibleBook() == 0) {
+                                    firstShown[0] = true;
+                                    resetSearchPreservingPosition();
+                                }
+                            });
+                        });
+            } catch (IOException | RuntimeException error) {
+                if (Thread.currentThread().isInterrupted()) return;
+                batch.errors++;
             }
-            task.success(candidates.isEmpty() ? text(R.string.main_no_new_books_in_this_list_to_check)
-                    : text(R.string.main_ratings_checked_count, done, found), null);
+            post(() -> {
+                if (generation != listRatingGeneration) return;
+                listRatingTask = null;
+                if (batch.errors > 0) ratingsButton.setText(text(R.string.main_ratings_retry, batch.found));
+                else if (batch.checked > 0) ratingsButton.setText(text(R.string.main_ratings_checked_count,
+                        batch.found, batch.checked));
+                else ratingsButton.setText(manual ? R.string.main_no_new_books_in_this_list_to_check
+                        : R.string.main_refresh_ratings_in_this_list);
+                if (batch.found > (firstShown[0] ? 1 : 0)) resetSearchPreservingPosition();
+                else scheduleListRatings();
+            });
         });
     }
 
@@ -3102,6 +3177,7 @@ public final class MainActivity extends Activity {
         addSourceButton.setEnabled(true);
         randomButton.setEnabled(true);
         ratingsButton.setEnabled(true);
+        scheduleListRatings();
         if (text == null) statusPanel.setVisibility(View.GONE);
         else showStatus(text, error, null);
         if (tab != TAB_CATALOG) updateTab();

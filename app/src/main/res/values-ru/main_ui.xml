@@ -11,7 +11,7 @@
     <string name="main_sources">Источники</string>
     <string name="main_format">Формат</string>
     <string name="main_random_book">Случайная книга</string>
-    <string name="main_refresh_ratings_in_this_list">Обновить оценки в списке</string>
+    <string name="main_refresh_ratings_in_this_list">Найти ещё оценки</string>
     <string name="main_shelf">Полка</string>
     <string name="main_discover">Подборки</string>
     <string name="main_book_type">Тип книги</string>
@@ -146,9 +146,9 @@
     <string name="main_reading_the_inpx_catalog">Читаю каталог INPX…</string>
     <string name="main_could_not_open_this_book_s_source">Не удалось открыть источник книги.</string>
     <string name="main_this_book_s_source_has_been_removed">Источник книги отключён.</string>
-    <string name="main_looking_up_ratings">Ищу оценки…</string>
-    <string name="main_checking_ratings">"Проверяю оценки · "</string>
-    <string name="main_no_new_books_in_this_list_to_check">Для этого списка новых книг для проверки нет.</string>
+    <string name="main_looking_up_ratings">Ищу оценки · Остановить</string>
+    <string name="main_checking_ratings">%1$d/%2$d · Найдено %3$d · Стоп</string>
+    <string name="main_no_new_books_in_this_list_to_check">Всё проверено · Повторить</string>
     <string name="main_could_not_retrieve_the_rating">Не удалось получить оценку.</string>
     <string name="main_could_not_read_ratings">Не удалось прочитать оценки.</string>
     <string name="main_timed_out_while_loading_the_description">Истекло время ожидания описания.</string>
@@ -210,7 +210,7 @@
         <item quantity="other">%1$s записи</item>
     </plurals>
     <string name="main_remove_source_message">«%1$s» исчезнет из списка источников. Скачанные файлы останутся на телефоне.</string>
-    <string name="main_ratings_checked_count">Проверено книг: %1$d · с оценкой: %2$d</string>
+    <string name="main_ratings_checked_count">Оценки у %1$d из %2$d · Ещё</string>
     <string name="main_part_number">Часть %1$d из %2$d · %3$s</string>
     <string name="main_index_queued">Индекс добавлен в очередь</string>
     <string name="main_pick_file_again">Нет доступа к файлу. Нажмите «+» и выберите его заново в системном окне.</string>
@@ -221,4 +221,7 @@
     <string name="main_duplicate_title">Книга уже на полке</string>
     <string name="main_save_copy">Сохранить копию</string>
     <string name="main_transfer_block">Блок %1$s из %2$s</string>
+    <string name="main_online_list_ratings">Оценки в сети при сортировке «По оценке»</string>
+    <string name="main_ratings_offline">Нет сети · Повторить</string>
+    <string name="main_ratings_retry">Найдено %1$d · Повторить поиск</string>
 </resources>

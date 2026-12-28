@@ -827,6 +827,11 @@ public final class CatalogDb extends SQLiteOpenHelper {
 
     List<RankedRow> collectionTitleRows(String sourceKey, List<String> normalizedTitles,
                                         int media, Set<String> excludedGenres) {
+        return collectionTitleRows(sourceKey, normalizedTitles, media, excludedGenres, 0);
+    }
+
+    List<RankedRow> collectionTitleRows(String sourceKey, List<String> normalizedTitles,
+                                        int media, Set<String> excludedGenres, int offset) {
         if (normalizedTitles.isEmpty() || normalizedTitles.size() > 100) return Collections.emptyList();
         FindSql request = filteredQuery(RANKED_COLUMNS, sourceKey, "", "", "", "", excludedGenres, media, false);
         request.sql.append(" AND b.title_key IN (");
@@ -836,7 +841,7 @@ public final class CatalogDb extends SQLiteOpenHelper {
             request.args.add(normalizedTitles.get(i));
         }
         request.sql.append(") ORDER BY b.title_key, b.id");
-        return readRankedRows(request.sql, request.args, 200, 0);
+        return readRankedRows(request.sql, request.args, 200, offset);
     }
 
     List<RankedRow> discoveryWindow(String sourceKey, long firstId, int limit) {

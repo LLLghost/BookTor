@@ -11,7 +11,7 @@
     <string name="main_sources">Sources</string>
     <string name="main_format">Format</string>
     <string name="main_random_book">Random book</string>
-    <string name="main_refresh_ratings_in_this_list">Refresh ratings in this list</string>
+    <string name="main_refresh_ratings_in_this_list">Find more ratings</string>
     <string name="main_shelf">Shelf</string>
     <string name="main_discover">Discover</string>
     <string name="main_book_type">Book type</string>
@@ -146,9 +146,9 @@
     <string name="main_reading_the_inpx_catalog">Reading the INPX catalog…</string>
     <string name="main_could_not_open_this_book_s_source">Could not open this book\'s source.</string>
     <string name="main_this_book_s_source_has_been_removed">This book\'s source has been removed.</string>
-    <string name="main_looking_up_ratings">Looking up ratings…</string>
-    <string name="main_checking_ratings">"Checking ratings · "</string>
-    <string name="main_no_new_books_in_this_list_to_check">No new books in this list to check.</string>
+    <string name="main_looking_up_ratings">Finding ratings · Stop</string>
+    <string name="main_checking_ratings">%1$d/%2$d · Found %3$d · Stop</string>
+    <string name="main_no_new_books_in_this_list_to_check">All checked · Try again</string>
     <string name="main_could_not_retrieve_the_rating">Could not retrieve the rating.</string>
     <string name="main_could_not_read_ratings">Could not read ratings.</string>
     <string name="main_timed_out_while_loading_the_description">Timed out while loading the description.</string>
@@ -208,7 +208,7 @@
         <item quantity="other">%1$s entries</item>
     </plurals>
     <string name="main_remove_source_message">“%1$s” will be removed from your sources. Downloaded files will stay on this device.</string>
-    <string name="main_ratings_checked_count">Books checked: %1$d · rated: %2$d</string>
+    <string name="main_ratings_checked_count">Rated %1$d of %2$d · More</string>
     <string name="main_part_number">Part %1$d of %2$d · %3$s</string>
     <string name="main_index_queued">Index added to the queue</string>
     <string name="main_pick_file_again">Access to this file was denied. Tap + and select it again in the system file picker.</string>
@@ -219,4 +219,7 @@
     <string name="main_duplicate_title">Already on your shelf</string>
     <string name="main_save_copy">Save a copy</string>
     <string name="main_transfer_block">Block · %1$s of %2$s</string>
+    <string name="main_online_list_ratings">Look up ratings online when sorting by rating</string>
+    <string name="main_ratings_offline">Offline · Retry</string>
+    <string name="main_ratings_retry">Found %1$d · Retry lookup</string>
 </resources>

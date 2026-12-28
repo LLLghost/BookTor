@@ -24,6 +24,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -228,6 +230,58 @@ final class OpenLibraryRatings extends SQLiteOpenHelper {
             this.score = score;
             this.votes = votes;
         }
+    }
+
+    // Look up a small public selection by indexed title, without scanning the entire catalog
+    // or passing the selection off as a full downloadable snapshot.
+    synchronized long applyStarter(CatalogDb catalog, String sourceKey) throws IOException {
+        CatalogDb.OfflineRatingState state = catalog.offlineRatingState(sourceKey);
+        if (state == null || current() != null || !state.snapshot.isEmpty()) return 0;
+        try (InputStream input = context.getAssets().open("starter-ratings.jsonl")) {
+            return applyStarter(catalog, sourceKey, state, input);
+        }
+    }
+
+    long applyStarter(CatalogDb catalog, String sourceKey, CatalogDb.OfflineRatingState state,
+                      InputStream input) throws IOException {
+        Map<String, Map<String, Match>> titles = new LinkedHashMap<>();
+        String token;
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8))) {
+            token = "starter-" + new JSONArray(reader.readLine()).getString(0);
+            String line;
+            while ((line = reader.readLine()) != null) {
+                JSONArray row = new JSONArray(line);
+                String title = CatalogDb.normalize(row.getString(3));
+                String author = authorKey(row.getString(4));
+                titles.computeIfAbsent(title, ignored -> new LinkedHashMap<>()).put(author,
+                        new Match(row.getString(0), row.getLong(1), row.getLong(2)));
+            }
+        } catch (JSONException invalid) {
+            throw new IOException(invalid);
+        }
+        List<String> keys = new ArrayList<>(titles.keySet());
+        List<CatalogDb.Rating> ratings = new ArrayList<>();
+        long now = System.currentTimeMillis();
+        for (int i = 0; i < keys.size(); i += 100) {
+            List<String> group = keys.subList(i, Math.min(i + 100, keys.size()));
+            for (int offset = 0; ; offset += 200) {
+                TorrentRanges.checkInterrupted();
+                List<CatalogDb.RankedRow> rows = catalog.collectionTitleRows(sourceKey, group, 0, null, offset);
+                for (CatalogDb.RankedRow row : rows) {
+                    Inpx.Book book = row.book;
+                    if (row.ratingScore != null || book.authors.size() != 1) continue;
+                    Match match = titles.get(row.titleKey).get(authorKey(book.authors.get(0)));
+                    if (match == null || BookRatings.blockedReason(book, null) != null) continue;
+                    ratings.add(new CatalogDb.Rating(book.archive, book.file, 2.0 * match.score / match.votes,
+                            match.votes, PROVIDER, URL + match.work, now));
+                }
+                if (rows.size() < 200) break;
+            }
+        }
+        int count = catalog.saveOfflineRatings(sourceKey, state.revision, ratings);
+        if (count < 0) return 0;
+        catalog.finishOfflineRatings(sourceKey, state.revision, token);
+        return count;
     }
 
     static final class Projection {
