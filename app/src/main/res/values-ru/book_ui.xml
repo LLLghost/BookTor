@@ -28,7 +28,7 @@
     <string name="book_desc_downloading">Загружаю описание…</string>
     <string name="book_desc_reading">Читаю описание…</string>
     <string name="book_desc_searching">Ищу описание…</string>
-    <string name="book_desc_waiting">Жду источник описания…</string>
+    <string name="book_desc_waiting">Ищу описание в файле книги…</string>
     <string name="book_description">Описание</string>
     <string name="book_description_cancelled">Загрузка описания отменена.</string>
     <string name="book_description_collapsed">Описание, свёрнуто</string>

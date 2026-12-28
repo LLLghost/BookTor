@@ -39,8 +39,13 @@ public final class CatalogDb extends SQLiteOpenHelper {
     private static final int MAX_INDIVIDUAL_EXCLUSIONS = 128;
     private static final long RATING_MAX_AGE = TimeUnit.DAYS.toMillis(30);
     private static final long NO_MATCH_MAX_AGE = TimeUnit.DAYS.toMillis(7);
-    static final String LEGACY_UNMATCHED_RATING = "no-match-v2";
-    static final String UNMATCHED_RATING = "no-match-v3";
+    private static final String UNMATCHED_V2 = "no-match-v2";
+    private static final String UNMATCHED_V3 = "no-match-v3";
+    static final String UNMATCHED_RATING = "no-match-v4";
+
+    static boolean legacyMiss(String provider) {
+        return provider.isEmpty() || UNMATCHED_V2.equals(provider) || UNMATCHED_V3.equals(provider);
+    }
 
     private static final String CREATE_SEARCH_INDEX =
             "CREATE VIRTUAL TABLE book_fts USING "
@@ -1018,11 +1023,12 @@ public final class CatalogDb extends SQLiteOpenHelper {
             long now = System.currentTimeMillis();
             sql.append(" AND NOT EXISTS (SELECT 1 FROM book_rating r WHERE r.source_key = ?")
                     .append(" AND r.archive = b.archive AND r.file_name = b.file_name")
-                    .append(" AND (r.score IS NOT NULL OR r.provider NOT IN ('', ?))")
+                    .append(" AND (r.score IS NOT NULL OR r.provider NOT IN ('', ?, ?))")
                     .append(" AND (r.provider = '").append(OpenLibraryRatings.PROVIDER)
                     .append("' OR r.checked_at >= CASE WHEN r.score IS NULL THEN ? ELSE ? END))");
             args.add(sourceKey);
-            args.add(LEGACY_UNMATCHED_RATING);
+            args.add(UNMATCHED_V2);
+            args.add(UNMATCHED_V3);
             args.add(Long.toString(now - NO_MATCH_MAX_AGE));
             args.add(Long.toString(now - RATING_MAX_AGE));
         }

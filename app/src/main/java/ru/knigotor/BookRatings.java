@@ -26,7 +26,7 @@ final class BookRatings {
         }
         BookMetadataHints hints = BookMetadataHints.forBook(book, isbn);
         RatingsProvider.Result result = RatingsProvider.lookup(book.title, book.author, isbn,
-                hints.titles, hints.authors, hints.fantlabUrl, opener, stage);
+                hints.titles, hints.authors, hints.fantlabUrl, opener, stage, book.genre);
         TorrentRanges.checkInterrupted();
         long foundAt = System.currentTimeMillis();
         if (result == null && stage == RatingsProvider.Stage.FANTLAB) return null;

@@ -96,8 +96,14 @@ final class RatingsProvider {
 
     static Result lookup(String title, String author, String isbn, List<String> titleAliases,
                          List<String> authorAliases, String fantlabWorkUrl, Connection opener, Stage stage) throws IOException {
+        return lookup(title, author, isbn, titleAliases, authorAliases, fantlabWorkUrl, opener, stage, "");
+    }
+
+    static Result lookup(String title, String author, String isbn, List<String> titleAliases,
+                         List<String> authorAliases, String fantlabWorkUrl, Connection opener, Stage stage,
+                         String genres) throws IOException {
         checkInterrupted();
-        Search search = new Search(title, author, isbn, titleAliases, authorAliases);
+        Search search = new Search(title, author, isbn, titleAliases, authorAliases, genres);
         if (search.titles.isEmpty() || (search.authorKeys.isEmpty() && search.isbn.isEmpty())) return null;
         long started = System.nanoTime();
         long deadline = started + LOOKUP_TIMEOUT;
@@ -123,13 +129,15 @@ final class RatingsProvider {
 
     private static final class Search {
         final String title;
+        final BookMetadataHints.WorkType type;
         final String author;
         final String isbn;
         final Map<String, String> titles;
         final Map<List<String>, String> authorKeys = new LinkedHashMap<>();
 
-        Search(String title, String author, String isbn, List<String> titleAliases, List<String> authorAliases) {
+        Search(String title, String author, String isbn, List<String> titleAliases, List<String> authorAliases, String genres) {
             this.title = title == null ? "" : title.trim();
+            type = new BookMetadataHints.WorkType(this.title, genres);
             this.author = author == null ? "" : author.trim();
             this.isbn = canonicalIsbn(isbn);
             titles = new LinkedHashMap<>();
@@ -164,7 +172,7 @@ final class RatingsProvider {
         }
 
         boolean matchesAuthors(List<String> names) {
-            if (authorKeys.containsKey(authorKeys(names))) return true;
+            if (authorKeys.containsKey(authorKeys(names)) || BookMetadataHints.jointByline(splitAuthors(author), names)) return true;
             for (String expected : authorKeys.values()) {
                 if (MetadataNames.sameAuthors(splitAuthors(expected), names)) return true;
             }
@@ -180,6 +188,9 @@ final class RatingsProvider {
 
         String preferredAuthor(String localizedTitle) {
             boolean localized = cyrillic(localizedTitle);
+            if (localized && BookMetadataHints.strugatskys(splitAuthors(author))) return "Аркадий и Борис Стругацкие";
+            String shorter = BookMetadataHints.searchAuthor(author);
+            if (localized && !shorter.equals(author)) return shorter;
             for (String alt : authorKeys.values()) {
                 if (cyrillic(alt) == localized) return alt;
             }
@@ -228,6 +239,7 @@ final class RatingsProvider {
         for (int index = 0; index < records.length(); index++) {
             JSONObject work = records.optJSONObject(index);
             if (work == null || isSeries(work.optString("name_show_im"))
+                    || !search.type.accepts(work.optString("name_show_im"))
                     || !(search.matchesTitle(work.optString("rusname"))
                     || search.matchesTitle(work.optString("name"))
                     || search.matchesAnyTitle(Arrays.asList(work.optString("altname").split(";"))))) continue;
@@ -255,6 +267,7 @@ final class RatingsProvider {
         long workId = work.optLong("work_id", 0);
         if (workId != Long.parseLong(id) || isSeries(work.optString("work_type"))
                 || isSeries(work.optString("work_type_name"))
+                || !search.type.accepts(work.optString("work_type"))
                 || !(search.matchesTitle(work.optString("work_name"))
                 || search.matchesTitle(work.optString("work_name_orig"))
                 || search.matchesAnyTitle(strings(work.optJSONArray("work_name_alts"))))) {
@@ -295,6 +308,7 @@ final class RatingsProvider {
 
     static Map<String, Result> bibliography(String author, Connection opener) throws IOException {
         long deadline = System.nanoTime() + LOOKUP_TIMEOUT;
+        author = BookMetadataHints.searchAuthor(author);
         Object list = FANTLAB.get("https://api.fantlab.ru/search-autors?onlymatches=1&page=1&q="
                 + encode(author), deadline, opener);
         if (!(list instanceof JSONArray)) throw FANTLAB.invalidResponse();
@@ -307,6 +321,8 @@ final class RatingsProvider {
     }
 
     private static Result findOpenLibrary(Search search, long deadline, Connection opener) throws IOException {
+        // Open Library search results cannot distinguish a short story from a namesake novel.
+        if (!search.type.required.isEmpty() && search.isbn.isEmpty()) return null;
         String fields = "key,title,alternative_title,author_name,first_publish_year,ratings_average,ratings_count";
         String query;
         if (search.isbn.isEmpty()) {

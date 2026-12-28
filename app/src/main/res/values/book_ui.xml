@@ -28,7 +28,7 @@
     <string name="book_desc_downloading">Downloading description…</string>
     <string name="book_desc_reading">Reading description…</string>
     <string name="book_desc_searching">Searching for a description…</string>
-    <string name="book_desc_waiting">Waiting for the description source…</string>
+    <string name="book_desc_waiting">Checking the book file for a description…</string>
     <string name="book_description">Description</string>
     <string name="book_description_cancelled">Description loading canceled.</string>
     <string name="book_description_collapsed">Description, collapsed</string>

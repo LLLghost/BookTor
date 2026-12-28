@@ -69,7 +69,7 @@ final class FantlabBibliographies {
                 if (writer == null || writer.optLong("id") != id || !sameName(author, writer.optString("name"))
                         || !"autor".equals(writer.optString("type"))) continue;
                 String kind = CatalogDb.normalize(work.optString("work_type"));
-                if (kind.contains("цикл") || kind.contains("серия") || kind.equals("сборник")
+                if (kind.equals("отрывок") || kind.equals("фрагмент") || kind.contains("цикл") || kind.contains("серия") || kind.equals("сборник")
                         || kind.equals("антология")) continue;
                 RatingsProvider.Result score;
                 try {
@@ -109,6 +109,10 @@ final class FantlabBibliographies {
             if (!note.find()) break;
             String value = note.group(1).trim();
             Matcher translated = TRANSLATION.matcher(value);
+            if (value.equalsIgnoreCase("litres") || value.equalsIgnoreCase("литрес")) {
+                title = title.substring(0, note.start()).trim();
+                continue;
+            }
             if (translated.matches()) value = translated.group(1);
             else if (value.startsWith("=")) value = value.substring(1);
             else return null;
@@ -121,7 +125,7 @@ final class FantlabBibliographies {
             title = title.substring(0, note.start()).trim();
         }
         if (title.isEmpty() || title.contains("[") || title.contains("]")) return null;
-        RatingsProvider.Result main = scores.get(CatalogDb.normalize(title));
+        RatingsProvider.Result main = scores.get(CatalogDb.normalize(BookMetadataHints.searchTitle(title)));
         if (main == null) return found;
         return found == null || found.url.equals(main.url) ? main : null;
     }
@@ -139,7 +143,7 @@ final class FantlabBibliographies {
             revisions.add(source.sourceKey + "/" + state.revision);
         }
         Collections.sort(revisions);
-        String catalogs = String.join(",", revisions);
+        String catalogs = "v2:" + String.join(",", revisions);
         if (!catalogs.equals(progress.getString(CATALOGS, ""))) {
             progress.edit().clear().putString(CATALOGS, catalogs).apply();
         }
@@ -206,7 +210,7 @@ final class FantlabBibliographies {
                 for (CatalogDb.RankedRow row : page) {
                     Inpx.Book book = row.book;
                     if (row.ratingScore != null || book.authors.size() != 1) continue;
-                    RatingsProvider.Result match = book.title.indexOf('[') < 0
+                    RatingsProvider.Result match = book.title.indexOf('[') < 0 && !book.title.contains(" / ")
                             ? scores.get(row.titleKey) : matchTitle(scores, book.title);
                     if (match == null || !sameName(name, book.authors.get(0))
                             || WorkIdentity.of("", book).collection || BookRatings.blockedReason(book, null) != null) continue;

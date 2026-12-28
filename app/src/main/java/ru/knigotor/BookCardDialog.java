@@ -1045,6 +1045,19 @@ final class BookCardDialog {
             if (!bookRoute.descriptionOpen) stopAnnotation();
             else if (bookRoute.annotation == null) loadAnnotation();
             else showAnnotation(null);
+            if (bookRoute.descriptionOpen) revealDescription();
+        }
+
+        // At the bottom of the card the download bar can hide the entire expanded section.
+        // Reveal only its first lines, and never pull the reader back after scrolling away.
+        private void revealDescription() {
+            annotationRow.post(() -> {
+                if (active != this || !bookRoute.descriptionOpen || !annotationToggle.isShown()) return;
+                android.graphics.Rect visible = new android.graphics.Rect();
+                if (!annotationToggle.getLocalVisibleRect(visible)) return;
+                annotationRow.requestRectangleOnScreen(new android.graphics.Rect(0, 0,
+                        annotationRow.getWidth(), Math.min(dp(128), annotationRow.getHeight())), true);
+            });
         }
 
         private void openDescriptionState(View toggle) {
@@ -1089,14 +1102,15 @@ final class BookCardDialog {
         private void showAnnotation(String error) {
             String value = bookRoute.annotation;
             boolean present = value != null && !value.isEmpty();
-            boolean retry = value == null;
+            boolean retry = !present;
             annotationText.setTextIsSelectable(present);
             annotationText.setTextColor(present ? appearance.ink : appearance.muted);
             boolean cancelled = text(R.string.book_description_cancelled).equals(error);
-            String empty = !retry ? text(R.string.book_description_not_found)
+            String empty = value != null ? text(R.string.book_description_not_found)
                     : cancelled ? text(R.string.book_description_cancelled)
                     : text(R.string.book_description_error);
             annotationText.setText(present ? value : empty);
+            if (present) revealDescription();
             annotationAction.setVisibility(retry ? View.VISIBLE : View.GONE);
             if (retry) {
                 annotationAction.setText(text(R.string.book_retry));

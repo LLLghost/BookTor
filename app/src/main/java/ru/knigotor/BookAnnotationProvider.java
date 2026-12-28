@@ -88,13 +88,29 @@ final class BookAnnotationProvider {
         if (names.titles.isEmpty() || names.authors.isEmpty() || names.queries.isEmpty()) return null;
 
         long known = fantlabId(matchedWorkUrl);
+        IOException failure = null;
         if (known > 0) {
-            Result direct = attempt(() -> fantlabWork(known, names, request));
-            if (direct != null) return direct;
+            try {
+                Result direct = fantlabWork(known, names, request);
+                if (direct != null) return direct;
+            } catch (IOException error) {
+                checkInterrupted();
+                failure = error;
+            }
         }
-        Result fantlab = attempt(() -> searchFantlab(names, known, request));
-        if (fantlab != null) return fantlab;
-        return allowsOpenLibrary(book) ? attempt(() -> searchOpenLibrary(names, request)) : null;
+        try {
+            Result found = searchFantlab(names, known, request);
+            if (found != null) return found;
+        } catch (IOException error) {
+            checkInterrupted();
+            failure = error;
+        }
+        if (names.type.required.isEmpty() && allowsOpenLibrary(book)) {
+            Result found = searchOpenLibrary(names, request);
+            if (found != null) return found;
+        }
+        if (failure != null) throw failure;
+        return null;
     }
 
     private static Result searchFantlab(Names names, long previous, Request request) throws IOException {
@@ -116,6 +132,7 @@ final class BookAnnotationProvider {
         for (int index = 0; index < hits.length(); index++) {
             JSONObject hit = hits.optJSONObject(index);
             if (hit == null || isSeries(hit.optString("name_show_im"))
+                    || !names.type.accepts(hit.optString("name_show_im"))
                     || !names.matchesTitle(hit.optString("rusname"), hit.optString("name"))
                     && !names.matchesTitles(alternateTitles(hit.opt("altname")))) {
                 continue;
@@ -136,6 +153,7 @@ final class BookAnnotationProvider {
         JSONObject work = (JSONObject) data;
         if (work.optLong("work_id", 0) != id || isSeries(work.optString("work_type"))
                 || isSeries(work.optString("work_type_name"))
+                || !names.type.accepts(work.optString("work_type"))
                 || (!names.matchesTitle(work.optString("work_name"), work.optString("work_name_orig"))
                 && !names.matchesTitles(alternateTitles(work.opt("work_name_alts"))))) {
             return null;
@@ -313,19 +331,6 @@ final class BookAnnotationProvider {
         return original;
     }
 
-    private interface Lookup {
-        Result run() throws IOException;
-    }
-
-    private static Result attempt(Lookup lookup) throws IOException {
-        try {
-            return lookup.run();
-        } catch (IOException unavailable) {
-            checkInterrupted();
-            return null;
-        }
-    }
-
     private static void checkInterrupted() throws InterruptedIOException {
         if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("Поиск аннотации отменён.");
     }
@@ -336,16 +341,19 @@ final class BookAnnotationProvider {
         final List<String> authors;
         final List<String> authorAliases;
         final String authorQuery;
+        final BookMetadataHints.WorkType type;
 
         Names(Inpx.Book book, List<String> titleAliases, List<String> authorAliases) {
             authors = book.authors;
             this.authorAliases = authors.size() == 1 && authorAliases != null
                     ? authorAliases : Collections.emptyList();
-            authorQuery = String.join(" ", authors);
-            addTitle(book.title);
+            type = new BookMetadataHints.WorkType(book.title, book.genre);
+            authorQuery = BookMetadataHints.strugatskys(authors) ? "Аркадий и Борис Стругацкие"
+                    : BookMetadataHints.searchAuthor(String.join(" ", authors));
             if (titleAliases != null) {
                 for (String alias : titleAliases) addTitle(alias);
             }
+            addTitle(book.title);
         }
 
         private void addTitle(String title) {
@@ -377,7 +385,7 @@ final class BookAnnotationProvider {
         }
 
         boolean matchesAuthors(List<String> names) {
-            if (MetadataNames.sameAuthors(authors, names)) return true;
+            if (MetadataNames.sameAuthors(authors, names) || BookMetadataHints.jointByline(authors, names)) return true;
             for (String alias : authorAliases) {
                 if (MetadataNames.sameAuthors(Collections.singletonList(alias), names)) return true;
             }

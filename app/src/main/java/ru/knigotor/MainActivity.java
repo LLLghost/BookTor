@@ -2669,7 +2669,7 @@ public final class MainActivity extends Activity {
     private static boolean obsoleteUnmatched(CatalogDb.Rating rating) {
         if (rating == null || rating.score != null) return false;
         long age = System.currentTimeMillis() - rating.checkedAt;
-        return rating.provider.isEmpty() || CatalogDb.LEGACY_UNMATCHED_RATING.equals(rating.provider)
+        return CatalogDb.legacyMiss(rating.provider)
                 || (CatalogDb.UNMATCHED_RATING.equals(rating.provider)
                 && (age < 0 || age >= UNRATED_RECHECK));
     }

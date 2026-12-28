@@ -37,7 +37,7 @@ final class CatalogRatingBatch {
             return false;
         }
         long age = System.currentTimeMillis() - rating.checkedAt;
-        return rating.provider.isEmpty() || CatalogDb.LEGACY_UNMATCHED_RATING.equals(rating.provider)
+        return CatalogDb.legacyMiss(rating.provider)
                 || age < 0 || age >= RETRY_AFTER;
     }
 

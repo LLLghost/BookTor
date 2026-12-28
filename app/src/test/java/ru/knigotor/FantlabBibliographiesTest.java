@@ -70,6 +70,7 @@ public class FantlabBibliographiesTest {
                 .put("work_name_alt", "В полете; Над землей"), work(2, "Дождь").put("work_name_orig", "Rain"),
                 work(3, "Снег").put("rating", new JSONObject("{rating:80,voters:2}")));
         Map<String, RatingsProvider.Result> scores = FantlabBibliographies.works(AUTHOR, 7, data);
+        assertEquals(30, FantlabBibliographies.matchTitle(scores, "Полёт / Flight[litres]").votes);
         assertEquals(30, FantlabBibliographies.matchTitle(scores, "Над землёй[Flight-ru]").votes);
         assertEquals("https://fantlab.ru/work1",
                 FantlabBibliographies.matchTitle(scores, "В небе[= В полёте; Над землей] [Flight - ru]").url);
