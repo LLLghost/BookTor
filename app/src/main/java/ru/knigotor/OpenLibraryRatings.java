@@ -53,13 +53,13 @@ final class OpenLibraryRatings extends SQLiteOpenHelper {
 
     static synchronized OpenLibraryRatings get(Context context) {
         Context app = context.getApplicationContext();
-        if (instance == null || instance.context != app) instance = new OpenLibraryRatings(app);
+        if (instance == null || instance.context != app) instance = new OpenLibraryRatings((android.app.Application) app);
         return instance;
     }
 
-    private final Context context;
+    private final android.app.Application context;
 
-    private OpenLibraryRatings(Context context) {
+    private OpenLibraryRatings(android.app.Application context) {
         super(context, "open-library-ratings-v1.db", null, 1);
         this.context = context;
         setWriteAheadLoggingEnabled(true);

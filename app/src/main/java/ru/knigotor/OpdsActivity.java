@@ -632,6 +632,7 @@ public final class OpdsActivity extends Activity {
         if (progress.size == 0) throw new LoadError(UiLanguage.text(R.string.opds_empty_download));
     }
 
+    @android.annotation.TargetApi(29)
     private Uri publishDownload(String name, String mime, Writer writer) throws IOException {
         ContentValues values = new ContentValues();
         values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);

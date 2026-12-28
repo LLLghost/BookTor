@@ -37,6 +37,8 @@ import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
+// Constructed in code with required navigation callbacks, never inflated from XML.
+@android.annotation.SuppressLint("ViewConstructor")
 final class SourcesScreen extends LinearLayout {
     private static final int SOURCE_ROW = 0;
     private static final int EMPTY_ROW = 1;

@@ -81,7 +81,7 @@ public final class DiscoveryCatalog {
         Candidate featured = !rated.isEmpty() ? rated.get(0) : sampled.isEmpty() ? null : sampled.get(0);
 
         Set<String> shown = new LinkedHashSet<>();
-        if (featured != null) shown.add(featured.workKey);
+        if (featured != null) shown.add(featured.hit.workKey);
         List<Candidate> highlyRated = pick(rated, shown, shelfSize, false);
         List<Candidate> audio = media == 1 ? Collections.emptyList() : pick(sampled, shown, shelfSize, true);
         List<Candidate> more = pick(sampled, shown, shelfSize, false);
@@ -124,12 +124,12 @@ public final class DiscoveryCatalog {
     private static final class Candidate {
         final CatalogSearch.Source source;
         final CatalogDb.RankedRow row;
-        final String workKey;
+        final CatalogSearch.Hit hit;
 
         Candidate(CatalogSearch.Source source, CatalogDb.RankedRow row) {
             this.source = source;
             this.row = row;
-            workKey = WorkIdentity.of(source.sourceKey, row.book).key;
+            hit = CatalogSearch.hit(source, row.book, null);
         }
     }
 
@@ -200,7 +200,7 @@ public final class DiscoveryCatalog {
         List<Candidate> result = new ArrayList<>(limit);
         for (Candidate candidate : candidates) {
             if (audioOnly && !BookMedia.audio(candidate.row.book)) continue;
-            if (!shown.add(candidate.workKey)) continue;
+            if (!shown.add(candidate.hit.workKey)) continue;
             result.add(candidate);
             if (result.size() >= limit) break;
         }
@@ -224,7 +224,7 @@ public final class DiscoveryCatalog {
         for (Candidate candidate : candidates) {
             Inpx.Book book = candidate.row.book;
             CatalogDb.Rating rating = ratings.get(candidate.source).get(CatalogDb.ratingKey(book));
-            result.put(candidate, CatalogSearch.hit(candidate.source, book, rating));
+            result.put(candidate, rating == null ? candidate.hit : CatalogSearch.withRating(candidate.hit, rating));
         }
         return result;
     }
@@ -249,7 +249,7 @@ public final class DiscoveryCatalog {
     private static void countGenres(List<Candidate> candidates, Set<String> works,
                                     Map<String, Integer> frequency) {
         for (Candidate candidate : candidates) {
-            if (!works.add(candidate.workKey)) continue;
+            if (!works.add(candidate.hit.workKey)) continue;
             Set<String> present = new LinkedHashSet<>();
             for (String part : candidate.row.book.genre.split(":")) {
                 String code = CatalogDb.filterCode(part);

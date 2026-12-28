@@ -206,8 +206,8 @@ final class DiscoveryShelves {
         Map<String, CatalogDb.Rating> ratings = source.database.ratingsFor(source.sourceKey, candidates);
         for (Inpx.Book book : candidates) {
             if (books.size() >= MAX_TILES) break;
-            String work = WorkIdentity.of(source.sourceKey, book).key;
-            books.putIfAbsent(work, CatalogSearch.hit(source, book, ratings.get(CatalogDb.ratingKey(book))));
+            CatalogSearch.Hit hit = CatalogSearch.hit(source, book, ratings.get(CatalogDb.ratingKey(book)));
+            books.putIfAbsent(hit.workKey, hit);
         }
     }
 }

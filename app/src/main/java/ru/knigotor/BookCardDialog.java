@@ -1131,8 +1131,8 @@ final class BookCardDialog {
             ratingScore.setTextColor(value != null && value.score != null ? appearance.rating : appearance.accent);
             if (value != null && value.score != null) {
                 boolean openLibrary = isOpenLibrary(value);
-                ratingScore.setText("★ " + ratingScore(value, openLibrary) + " ↗");
-                ratingSource.setText(provider(value) + " · " + voteCount(value.votes));
+                ratingScore.setText(text(R.string.rating_score_link, ratingScore(value, openLibrary)));
+                ratingSource.setText(text(R.string.rating_source_votes, provider(value), voteCount(value.votes)));
                 ratingSource.setVisibility(View.VISIBLE);
                 ratingButton.setContentDescription(ratingLabel(value));
                 ratingButton.setOnClickListener(view -> openRatingSource(activity, value));
@@ -1608,8 +1608,8 @@ final class BookCardDialog {
         return note < 0 ? value : value.substring(0, note).trim();
     }
 
-    private static java.util.Set<String> genreCodes(String genres) {
-        java.util.Set<String> codes = new java.util.LinkedHashSet<>();
+    private static Set<String> genreCodes(String genres) {
+        Set<String> codes = new LinkedHashSet<>();
         for (String genre : genres.split(":")) {
             String code = CatalogDb.filterCode(genre);
             if (!code.isEmpty() && !"unknown".equals(code)) codes.add(code);

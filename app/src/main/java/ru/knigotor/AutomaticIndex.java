@@ -129,11 +129,12 @@ final class AutomaticIndex {
     private static AutomaticIndex instance;
 
     static synchronized AutomaticIndex get(Context context) {
-        if (instance == null) instance = new AutomaticIndex(context.getApplicationContext());
+        android.app.Application app = (android.app.Application) context.getApplicationContext();
+        if (instance == null || instance.context != app) instance = new AutomaticIndex(app);
         return instance;
     }
 
-    private final Context context;
+    private final android.app.Application context;
     private final SourceRegistry registry;
     private final SharedPreferences state;
     private final File metainfo;
@@ -159,7 +160,7 @@ final class AutomaticIndex {
     private boolean preparing;
     private boolean notificationPending;
 
-    private AutomaticIndex(Context context) {
+    private AutomaticIndex(android.app.Application context) {
         this.context = context;
         registry = SourceRegistry.get(context);
         state = context.getSharedPreferences("automatic-index-v1", Context.MODE_PRIVATE);

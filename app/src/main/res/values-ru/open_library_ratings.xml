@@ -2,7 +2,6 @@
 <resources>
     <string name="ol_settings">Оценки книг</string>
     <string name="ol_settings_detail">Скачать или импортировать оценки Open Library</string>
-    <string name="ol_settings_description">Импортируй пакет оценок для Booktor (.jsonl.gz). Книги сопоставляются по названию и автору, каталог никуда не отправляется. Существующие оценки Фантлаба и других онлайн-источников сохраняются.</string>
     <string name="ol_no_pack">Пакет оценок ещё не установлен.</string>
     <string name="ol_installed">Снимок от %1$s · произведений с оценками: %2$s</string>
     <string name="ol_import">Импортировать пакет</string>

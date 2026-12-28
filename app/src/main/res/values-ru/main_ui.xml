@@ -80,8 +80,6 @@
     <string name="main_import_inpx_from_this_device">Импортировать INPX с телефона</string>
     <string name="main_choose_an_index_from_the_torrent">Выбрать индекс из раздачи</string>
     <string name="main_add_magnet_link">Подключить magnet</string>
-    <string name="main_import_inpx">Импортировать INPX</string>
-    <string name="main_choose_index">Выбрать индекс</string>
     <string name="main_remove_source_85">Отключить источник?</string>
     <string name="main_remove">Отключить</string>
     <string name="main_removing_source">Отключаю источник…</string>
@@ -146,7 +144,6 @@
     <string name="main_indexes_found">"Найдено индексов: "</string>
     <string name="main_choose_inpx">Выбрать INPX</string>
     <string name="main_reading_the_selected_index">Читаю выбранный индекс…</string>
-    <string name="main_index">Индекс</string>
     <string name="main_reading_the_inpx_catalog">Читаю каталог INPX…</string>
     <string name="main_could_not_open_this_book_s_source">Не удалось открыть источник книги.</string>
     <string name="main_this_book_s_source_has_been_removed">Источник книги отключён.</string>
@@ -218,4 +215,5 @@
     <string name="main_ratings_checked_count">Проверено книг: %1$d · с оценкой: %2$d</string>
     <string name="main_part_number">Часть %1$d из %2$d · %3$s</string>
     <string name="main_index_queued">Индекс добавлен в очередь</string>
+    <string name="main_pick_file_again">Нет доступа к файлу. Нажмите «+» и выберите его заново в системном окне.</string>
 </resources>

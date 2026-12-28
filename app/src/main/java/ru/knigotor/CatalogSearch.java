@@ -106,7 +106,8 @@ public final class CatalogSearch {
     }
 
     static Hit hit(Source source, Inpx.Book book, CatalogDb.Rating rating) {
-        return new Hit(source, book, WorkIdentity.of(source.sourceKey, book), rating);
+        return new Hit(source, book, WorkIdentity.of(source.sourceKey, book), rating,
+                SeriesOrder.confirmedCollection(book, null));
     }
 
     static Hit withRating(Hit hit, CatalogDb.Rating rating) {

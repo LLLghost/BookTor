@@ -61,7 +61,9 @@
     <string name="index_find_peers">\u0020· Looking for peers</string>
     <string name="index_mebibytes">%1$.1f MiB</string>
     <string name="index_kibibytes">%1$d KiB</string>
-    <string name="index_count_rate">%1$,d books · %2$,d/s</string>
+    <string name="index_count_rate">Books · %1$,d · %2$,d/s</string>
     <string name="index_read_eta">\u0020· %1$d%% read · ~%2$d s left</string>
-    <string name="index_finishing">%1$,d books · Building search indexes…</string>
+    <string name="index_finishing">Books · %1$,d · Building search indexes…</string>
+    <string name="rating_score_link">★ %1$s ↗</string>
+    <string name="rating_source_votes">%1$s · %2$s</string>
 </resources>

@@ -1,0 +1,18 @@
+<resources>
+    <style name="AppThemeLight" parent="@style/AppThemeLightBase">
+        <item name="android:forceDarkAllowed">false</item>
+        <item name="android:navigationBarDividerColor">@android:color/transparent</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+    <style name="AppThemeDark" parent="@style/AppThemeDarkBase">
+        <item name="android:forceDarkAllowed">false</item>
+        <item name="android:navigationBarDividerColor">@android:color/transparent</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+    <style name="AppAlertLight" parent="@style/AppAlertLightBase">
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+    <style name="AppAlertDark" parent="@style/AppAlertDarkBase">
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+</resources>

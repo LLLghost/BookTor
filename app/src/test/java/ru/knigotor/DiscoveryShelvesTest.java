@@ -58,6 +58,22 @@ public class DiscoveryShelvesTest {
         }
     }
 
+    @Test public void sameCollectionHasOneTileAndStandaloneStaysSeparate() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        try (CatalogDb db = new CatalogDb(context, null)) {
+            String title = "Отказ всех систем";
+            String author = "Уэллс Марта";
+            db.replaceDirect("fixture", Arrays.asList(
+                    book(title, author, "sf", "1"),
+                    book(title + " [сборник litres]", author, "sf", "2"),
+                    book(title + "[сборник][All Systems Red][Artificial Condition]", author, "sf", "3")));
+            List<CatalogSearch.Source> sources = Collections.singletonList(new CatalogSearch.Source("fixture", db));
+            List<DiscoveryShelves.Shelf> shelves = DiscoveryShelves.local(context, sources, 0, Collections.emptySet());
+            assertEquals(2, shelves.get(0).books.size());
+            assertEquals(1, DiscoveryCatalog.load(sources, 0, 8).more.size());
+        }
+    }
+
     private static Inpx.Book book(String title, String author, String genre, String filename) {
         return new Inpx.Book(title, author, "", genre, "en", "books.zip", filename + ".fb2", 80);
     }

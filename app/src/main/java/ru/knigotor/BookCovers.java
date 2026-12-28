@@ -99,11 +99,27 @@ final class BookCovers {
     }
 
     Request loadBook(Inpx.Book book, String isbn, Discovery previews, Callback callback) {
-        BookMetadataHints hints = BookMetadataHints.forBook(book, isbn);
-        String title = coverTitle(book, isbn);
-        Query query = new Query(title, book.author, isbn, book.language, hints.titles,
-                hints.authors, hints.fantlabUrl);
-        return load(query, true, previews, callback, title.equals(book.title) ? null : book.title);
+        return requestBook(book, isbn, previews, true, callback);
+    }
+
+    Request cachedBook(Inpx.Book book, Callback callback) {
+        return requestBook(book, null, null, false, callback);
+    }
+
+    private Request requestBook(Inpx.Book book, String isbn, Discovery previews, boolean allowNetwork,
+                                Callback callback) {
+        Request request = new Request();
+        // Alias expansion, normalization and cache keys can be expensive during a list rebind.
+        request.runOn(cacheWorker, () -> {
+            String title = coverTitle(book, isbn);
+            BookMetadataHints hints = allowNetwork && enabled(app) ? BookMetadataHints.forBook(book, isbn) : null;
+            Query query = new Query(title, book.author, isbn, book.language,
+                    hints == null ? Collections.emptyList() : hints.titles,
+                    hints == null ? Collections.emptyList() : hints.authors,
+                    hints == null ? "" : hints.fantlabUrl);
+            load(request, query, allowNetwork, previews, callback, title.equals(book.title) ? null : book.title);
+        });
+        return request;
     }
 
     private static final String PREFERENCES = "book-covers";
@@ -148,7 +164,8 @@ final class BookCovers {
     };
 
     static synchronized BookCovers get(Context context) {
-        if (instance == null) instance = new BookCovers(context.getApplicationContext());
+        Context app = context.getApplicationContext();
+        if (instance == null || instance.app != app) instance = new BookCovers(app);
         return instance;
     }
 
@@ -166,68 +183,55 @@ final class BookCovers {
     }
 
     Request load(String title, String author, String isbn, String language, boolean allowNetwork, Callback callback) {
-        return load(title, author, isbn, language, Collections.emptyList(), Collections.emptyList(),
-                allowNetwork, callback);
-    }
-
-    Request load(String title, String author, String isbn, String language, List<String> titleAliases,
-                 List<String> authorAliases, boolean allowNetwork, Callback callback) {
-        return load(title, author, isbn, language, titleAliases, authorAliases, "", allowNetwork, callback);
-    }
-
-    Request load(String title, String author, String isbn, String language, List<String> titleAliases,
-                 List<String> authorAliases, String verifiedFantlabWorkUrl, boolean allowNetwork, Callback callback) {
-        return load(new Query(title, author, isbn, language, titleAliases, authorAliases, verifiedFantlabWorkUrl),
-                allowNetwork, null, callback, null);
+        Request request = new Request();
+        request.runOn(cacheWorker, () -> load(request, new Query(title, author, isbn, language,
+                Collections.emptyList(), Collections.emptyList(), ""), allowNetwork, null, callback, null));
+        return request;
     }
 
     Discovery discovery() {
         return new Discovery();
     }
 
-    private Request load(Query query, boolean allowNetwork, Discovery discovery, Callback callback,
-                         String originalTitle) {
+    private void load(Request request, Query query, boolean allowNetwork, Discovery discovery,
+                      Callback callback, String originalTitle) {
         String workKey = query.workKey();
         String key = !query.isbn.isEmpty() ? digest("isbn\n" + query.isbn)
                 : query.originalIsbn.isEmpty() ? workKey : digest("isbn\n" + query.originalIsbn);
         String alternate = key == null || key.equals(workKey) ? null : workKey;
-        Request request = new Request();
-        if (key == null) {
+        if (key == null || request.cancelled) {
             reply(request, callback, null);
-            return request;
+            return;
         }
         String lookupKey = query.lookupKey(key);
-        request.runOn(cacheWorker, () -> {
-            String foundKey = key;
-            Bitmap cover = cached(key);
-            if (cover == null && originalTitle != null) {
-                String original = query.workKey(normalize(originalTitle));
-                if (original != null && !original.equals(workKey)) {
-                    foundKey = original;
-                    cover = cached(original);
+        String foundKey = key;
+        Bitmap cover = cached(key);
+        if (cover == null && originalTitle != null) {
+            String original = query.workKey(normalize(originalTitle));
+            if (original != null && !original.equals(workKey)) {
+                foundKey = original;
+                cover = cached(original);
+            }
+        }
+        if (cover != null && workKey != null && !foundKey.equals(workKey)) {
+            // Older versions could cache the image only by ISBN or by the unedited catalog title.
+            memory.put(workKey, cover);
+            File from = new File(directory, foundKey + ".cover");
+            if (!new File(directory, workKey + ".cover").isFile() && from.isFile()
+                    && from.length() <= MAX_IMAGE_BYTES) {
+                try {
+                    writeCache(workKey + ".cover", Files.readAllBytes(from.toPath()));
+                } catch (IOException ignored) {
+                    // A concurrent cache eviction leaves the in-memory copy available.
                 }
             }
-            if (cover != null && workKey != null && !foundKey.equals(workKey)) {
-                // Older versions could cache the image only by ISBN or by the unedited catalog title.
-                memory.put(workKey, cover);
-                File from = new File(directory, foundKey + ".cover");
-                if (!new File(directory, workKey + ".cover").isFile() && from.isFile()
-                        && from.length() <= MAX_IMAGE_BYTES) {
-                    try {
-                        writeCache(workKey + ".cover", Files.readAllBytes(from.toPath()));
-                    } catch (IOException ignored) {
-                        // A concurrent cache eviction leaves the in-memory copy available.
-                    }
-                }
-            }
-            if (cover == null && discovery != null && alternate != null) cover = cached(alternate);
-            if (cover != null || !allowNetwork || !enabled(app) || missing(lookupKey)) {
-                reply(request, callback, cover != null || alternate == null ? cover : cached(alternate));
-                return;
-            }
-            runOnline(query, key, alternate, lookupKey, discovery, request, callback);
-        });
-        return request;
+        }
+        if (cover == null && discovery != null && alternate != null) cover = cached(alternate);
+        if (cover != null || !allowNetwork || !enabled(app) || missing(lookupKey)) {
+            reply(request, callback, cover != null || alternate == null ? cover : cached(alternate));
+            return;
+        }
+        runOnline(query, key, alternate, lookupKey, discovery, request, callback);
     }
 
     private void runOnline(Query query, String key, String alternate, String lookupKey, Discovery discovery,

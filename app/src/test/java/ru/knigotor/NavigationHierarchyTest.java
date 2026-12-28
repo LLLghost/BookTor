@@ -159,6 +159,12 @@ public class NavigationHierarchyTest {
             assertEquals("", search.getText().toString());
             assertEquals("First author", get(activity, "authorFilter"));
             search.setText("Nested author query");
+            invoke(activity, "showAuthor", new Class<?>[]{String.class}, "First author");
+            assertEquals("", search.getText().toString());
+            activity.onBackPressed();
+            assertEquals("Nested author query", search.getText().toString());
+            // Back recalculates the count from indexedSources. This navigation fixture has no database.
+            set(activity, "catalogSize", 1L);
             invoke(activity, "showAuthor", new Class<?>[]{String.class}, "Second author");
             set(activity, "filterLanguage", "en");
             set(activity, "scopeId", "other-source");
@@ -204,6 +210,30 @@ public class NavigationHierarchyTest {
             activity.onBackPressed();
             assertEquals(1, get(activity, "tab"));
             assertEquals("Earlier catalog query", search.getText().toString());
+        }
+    }
+
+    @Test public void authorFromDiscoveryIgnoresHiddenFiltersAndDismissesShelfList() throws Exception {
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity activity = controller.get();
+            set(activity, "scopeId", "old-library");
+            set(activity, "filterLanguage", "en");
+            set(activity, "filterGenre", "sf");
+            ((LinearLayout) get(activity, "navigation")).getChildAt(1).performClick();
+            invoke(activity, "showNamedDiscoveryShelf", new Class<?>[]{String.class, List.class},
+                    "Test", Collections.emptyList());
+            Dialog list = (Dialog) get(activity, "discoveryList");
+            assertTrue(list.isShowing());
+            invoke(activity, "showAuthor", new Class<?>[]{String.class}, "Author");
+            assertTrue(!list.isShowing());
+            assertEquals("Author", get(activity, "authorFilter"));
+            assertNull(get(activity, "scopeId"));
+            assertEquals("", get(activity, "filterLanguage"));
+            assertEquals("", get(activity, "filterGenre"));
+            activity.onBackPressed();
+            assertEquals(1, get(activity, "tab"));
+            assertEquals("old-library", get(activity, "scopeId"));
+            assertEquals("sf", get(activity, "filterGenre"));
         }
     }
 

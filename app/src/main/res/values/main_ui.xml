@@ -80,8 +80,6 @@
     <string name="main_import_inpx_from_this_device">Import INPX from this device</string>
     <string name="main_choose_an_index_from_the_torrent">Choose an index from the torrent</string>
     <string name="main_add_magnet_link">Add magnet link</string>
-    <string name="main_import_inpx">Import INPX</string>
-    <string name="main_choose_index">Choose index</string>
     <string name="main_remove_source_85">Remove source?</string>
     <string name="main_remove">Remove</string>
     <string name="main_removing_source">Removing source…</string>
@@ -146,7 +144,6 @@
     <string name="main_indexes_found">"Indexes found: "</string>
     <string name="main_choose_inpx">Choose INPX</string>
     <string name="main_reading_the_selected_index">Reading the selected index…</string>
-    <string name="main_index">Index</string>
     <string name="main_reading_the_inpx_catalog">Reading the INPX catalog…</string>
     <string name="main_could_not_open_this_book_s_source">Could not open this book\'s source.</string>
     <string name="main_this_book_s_source_has_been_removed">This book\'s source has been removed.</string>
@@ -216,4 +213,5 @@
     <string name="main_ratings_checked_count">Books checked: %1$d · rated: %2$d</string>
     <string name="main_part_number">Part %1$d of %2$d · %3$s</string>
     <string name="main_index_queued">Index added to the queue</string>
+    <string name="main_pick_file_again">Access to this file was denied. Tap + and select it again in the system file picker.</string>
 </resources>

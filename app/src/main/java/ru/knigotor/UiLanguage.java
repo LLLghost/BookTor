@@ -64,6 +64,8 @@ final class UiLanguage {
         return wrap(base, effective(base));
     }
 
+    // app/build.gradle disables bundle.language.enableSplit. Both locales ship in the base APK.
+    @android.annotation.SuppressLint("AppBundleLocaleChanges")
     private static Context wrap(Context base, Locale language) {
         Configuration override = new Configuration();
         override.setLocale(language);

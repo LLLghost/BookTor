@@ -100,16 +100,14 @@ final class SourceRegistry {
     private static SourceRegistry instance;
 
     static synchronized SourceRegistry get(Context context) {
-        if (instance == null) {
-            instance = new SourceRegistry(context.getApplicationContext());
+        SharedPreferences preferences = context.getApplicationContext().getSharedPreferences("sources-v2", Context.MODE_PRIVATE);
+        if (instance == null || instance.preferences != preferences) {
+            instance = new SourceRegistry(preferences, new OpdsPasswordStore());
             new Thread(instance::migrateLegacyPasswords, "opds-password-migration").start();
         }
         return instance;
     }
 
-    private SourceRegistry(Context context) {
-        this(context.getSharedPreferences("sources-v2", Context.MODE_PRIVATE), new OpdsPasswordStore());
-    }
 
     SourceRegistry(SharedPreferences preferences, PasswordProtection passwordProtection) {
         this.preferences = preferences;

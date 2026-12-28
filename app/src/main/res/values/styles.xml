@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Booktor</string>
+    <string name="app_name" translatable="false">Booktor</string>
 
     <color name="light_background">#F5F6ED</color>
     <color name="light_card">#E7EDDF</color>
@@ -12,7 +12,6 @@
     <color name="light_surface_outline">#A8B9AB</color>
     <color name="light_button_ink">#FFFFFF</color>
     <color name="light_ripple">#222E6342</color>
-    <color name="light_button_ripple">#44FFFFFF</color>
 
     <color name="dark_background">#151A18</color>
     <color name="dark_card">#202823</color>
@@ -25,11 +24,10 @@
     <color name="dark_surface_outline">#445349</color>
     <color name="dark_button_ink">#18321E</color>
     <color name="dark_ripple">#33C6E9B8</color>
-    <color name="dark_button_ripple">#3318321E</color>
 
     <style name="AppTheme" parent="@style/AppThemeLight" />
 
-    <style name="AppThemeLight" parent="android:style/Theme.Material.Light.NoActionBar">
+    <style name="AppThemeLightBase" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans-serif</item>
         <item name="android:colorAccent">@color/light_accent</item>
         <item name="android:colorControlHighlight">@color/light_ripple</item>
@@ -38,15 +36,13 @@
         <item name="android:windowBackground">@color/light_background</item>
         <item name="android:statusBarColor">@color/light_background</item>
         <item name="android:navigationBarColor">@color/light_background</item>
-        <item name="android:navigationBarDividerColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:windowLightNavigationBar">true</item>
         <item name="android:windowActionModeOverlay">true</item>
-        <item name="android:forceDarkAllowed">false</item>
         <item name="android:alertDialogTheme">@style/AppAlertLight</item>
     </style>
+    <style name="AppThemeLight" parent="@style/AppThemeLightBase" />
 
-    <style name="AppThemeDark" parent="android:style/Theme.Material.NoActionBar">
+    <style name="AppThemeDarkBase" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans-serif</item>
         <item name="android:colorAccent">@color/dark_accent</item>
         <item name="android:colorControlHighlight">@color/dark_ripple</item>
@@ -55,29 +51,27 @@
         <item name="android:windowBackground">@color/dark_background</item>
         <item name="android:statusBarColor">@color/dark_background</item>
         <item name="android:navigationBarColor">@color/dark_background</item>
-        <item name="android:navigationBarDividerColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
         <item name="android:windowActionModeOverlay">true</item>
-        <item name="android:forceDarkAllowed">false</item>
         <item name="android:alertDialogTheme">@style/AppAlertDark</item>
     </style>
+    <style name="AppThemeDark" parent="@style/AppThemeDarkBase" />
 
-    <style name="AppAlertLight" parent="android:style/Theme.Material.Light.Dialog.Alert">
+    <style name="AppAlertLightBase" parent="android:style/Theme.Material.Light.Dialog.Alert">
         <item name="android:colorAccent">@color/light_accent</item>
         <item name="android:colorControlHighlight">@color/light_ripple</item>
         <item name="android:colorBackground">@color/light_card</item>
         <item name="android:colorBackgroundFloating">@color/light_card</item>
-        <item name="android:forceDarkAllowed">false</item>
     </style>
+    <style name="AppAlertLight" parent="@style/AppAlertLightBase" />
 
-    <style name="AppAlertDark" parent="android:style/Theme.Material.Dialog.Alert">
+    <style name="AppAlertDarkBase" parent="android:style/Theme.Material.Dialog.Alert">
         <item name="android:colorAccent">@color/dark_accent</item>
         <item name="android:colorControlHighlight">@color/dark_ripple</item>
         <item name="android:colorBackground">@color/dark_card</item>
         <item name="android:colorBackgroundFloating">@color/dark_card</item>
-        <item name="android:forceDarkAllowed">false</item>
     </style>
+    <style name="AppAlertDark" parent="@style/AppAlertDarkBase" />
 
     <style name="AppThemeLightLilac" parent="@style/AppThemeLight">
         <item name="android:colorAccent">#744995</item>
