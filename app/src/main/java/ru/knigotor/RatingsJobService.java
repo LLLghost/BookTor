@@ -27,15 +27,19 @@ public final class RatingsJobService extends JobService {
     @Override
     public boolean onStartJob(JobParameters parameters) {
         BackgroundRatings.Settings settings = BackgroundRatings.settings(this);
-        if (!settings.enabled) return false;
+        if (!settings.enabled || !active.isEmpty()) return false;
         Future<?> task = worker.submit(() -> {
+            boolean more = false;
             try {
-                checkRatings(parameters, settings);
+                more = checkRatings(parameters, settings);
             } catch (RuntimeException error) {
                 Log.w("RatingsJobService", "Could not run rating check", error);
             } finally {
+                boolean resume = more;
                 main.post(() -> {
-                    if (active.remove(parameters) != null) jobFinished(parameters, false);
+                    if (active.remove(parameters) == null) return;
+                    jobFinished(parameters, false);
+                    if (resume) BackgroundRatings.resume(this, parameters.getJobId());
                 });
             }
         });
@@ -43,11 +47,11 @@ public final class RatingsJobService extends JobService {
         return true;
     }
 
-    private void checkRatings(JobParameters parameters, BackgroundRatings.Settings settings) {
+    private boolean checkRatings(JobParameters parameters, BackgroundRatings.Settings settings) {
         ConnectivityManager connections = getSystemService(ConnectivityManager.class);
-        if (connections == null) return;
+        if (connections == null) return false;
         Network activeNetwork = connections.getActiveNetwork();
-        if (activeNetwork == null) return;
+        if (activeNetwork == null) return false;
         NetworkCapabilities activeCapabilities = connections.getNetworkCapabilities(activeNetwork);
         Network matched = Build.VERSION.SDK_INT >= 28 ? parameters.getNetwork() : null;
         Network network = settings.wifiOnly && matched != null && activeCapabilities != null
@@ -73,7 +77,7 @@ public final class RatingsJobService extends JobService {
             BatteryManager battery = getSystemService(BatteryManager.class);
             return battery != null && battery.isCharging();
         };
-        BackgroundRatings.runBatch(this, url -> {
+        return BackgroundRatings.runBatch(this, url -> {
             if (!allowed.getAsBoolean()) throw new InterruptedIOException("Rating job constraints changed");
             return network.openConnection(url);
         }, allowed);
@@ -83,8 +87,8 @@ public final class RatingsJobService extends JobService {
     public boolean onStopJob(JobParameters parameters) {
         Future<?> task = active.remove(parameters);
         if (task != null) task.cancel(true);
-        // Periodic work is scheduled again by Android. An interrupted initial check can be retried.
-        return task != null && parameters.getJobId() == BackgroundRatings.IMMEDIATE_JOB_ID
+        // Android repeats periodic work. Retry interrupted one-off windows from their checkpoints.
+        return task != null && parameters.getJobId() != BackgroundRatings.PERIODIC_JOB_ID
                 && BackgroundRatings.settings(this).enabled;
     }
 

@@ -868,6 +868,7 @@ final class AutomaticIndex {
             }
         });
         recordOrigin(job, origin);
+        BackgroundRatings.indexed(context, key);
         complete(job, null);
     }
 
@@ -890,6 +891,7 @@ final class AutomaticIndex {
         String key = library.primary.meta.key;
         CatalogStores.open(context, key).replaceDirect(key, books);
         recordOrigin(job, "direct");
+        BackgroundRatings.indexed(context, key);
     }
 
     SourceRegistry.Source resolveForArchive(SourceRegistry.Source source, String archive) throws IOException {

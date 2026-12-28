@@ -17,6 +17,7 @@ final class CatalogRatingBatch {
     private static final long RETRY_AFTER = TimeUnit.DAYS.toMillis(7);
 
     interface Lookup {
+        default void prepare(String key, Inpx.Book book) {}
         CatalogDb.Rating fetch(String key, Inpx.Book book) throws IOException;
     }
 
@@ -60,11 +61,20 @@ final class CatalogRatingBatch {
         for (CatalogSearch.Hit hit : page) add(hit);
         if (!sources.isEmpty() && candidates.size() < LIMIT) extend(sources, query);
         int failedInRow = 0;
+        List<CatalogSearch.Hit> pending = new ArrayList<>();
         for (CatalogSearch.Hit hit : candidates.values()) {
+            if (eligible(hit.source.database.rating(hit.sourceKey, hit.book))) pending.add(hit);
+        }
+        for (int i = 0; i < pending.size(); i++) {
             TorrentRanges.checkInterrupted();
+            CatalogSearch.Hit hit = pending.get(i);
             CatalogDb db = hit.source.database;
-            if (!eligible(db.rating(hit.sourceKey, hit.book))) continue;
-            progress.accept(checked + errors + 1, candidates.size());
+            progress.accept(i + 1, pending.size());
+            lookup.prepare(hit.sourceKey, hit.book);
+            if (i + 1 < pending.size()) {
+                CatalogSearch.Hit next = pending.get(i + 1);
+                lookup.prepare(next.sourceKey, next.book);
+            }
             try {
                 CatalogDb.Rating rating = lookup.fetch(hit.sourceKey, hit.book);
                 TorrentRanges.checkInterrupted();

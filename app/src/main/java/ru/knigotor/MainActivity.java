@@ -1491,6 +1491,9 @@ public final class MainActivity extends Activity {
         enabled.setChecked(current.enabled);
         enabled.setMinHeight(dp(48));
         options.addView(enabled, new LinearLayout.LayoutParams(-1, -2));
+        TextView coverage = label("", 14, appearance.ink, true);
+        addTop(options, coverage, 10);
+        addTop(options, label(text(R.string.main_ratings_background_detail), 13, appearance.muted, false), 8);
 
         addTop(options, label(text(R.string.main_network), 13, appearance.muted, true), 12);
         RadioGroup networks = new RadioGroup(this);
@@ -1532,6 +1535,26 @@ public final class MainActivity extends Activity {
                     BackgroundRatings.configure(this, enabled.isChecked(), wifi.isChecked(), charging.isChecked());
                     if (auxiliaryPage == PAGE_SETTINGS) renderAuxiliary();
                 }).show();
+        coverage.post(() -> updateRatingCoverage(coverage));
+    }
+
+    private void updateRatingCoverage(TextView label) {
+        if (isDestroyed() || !label.isAttachedToWindow()) return;
+        List<CatalogSearch.Source> sources = allSearchSources();
+        workers.details.execute(() -> {
+            long rated = 0, total = 0;
+            for (CatalogSearch.Source source : sources) {
+                rated += source.database.ratedCount(source.sourceKey);
+                total += source.database.count(source.sourceKey);
+            }
+            String counts = text(R.string.main_ratings_coverage, number(rated), number(total));
+            long importing = RatingsPackJobService.importing;
+            post(() -> {
+                if (!label.isAttachedToWindow()) return;
+                label.setText(importing == 0 ? counts : counts + "\n" + text(R.string.ol_import_progress, number(importing)));
+                label.postDelayed(() -> updateRatingCoverage(label), 5000);
+            });
+        });
     }
 
     private IndexedSource indexedSource(String id) {
@@ -2484,9 +2507,8 @@ public final class MainActivity extends Activity {
         CatalogRatingBatch batch = new CatalogRatingBatch();
         boolean[] firstShown = {false};
         listRatingTask = workers.ratingRequests.submit(() -> {
-            try {
-                batch.run(page, sources, criteria,
-                        (key, book) -> BookRatings.fetch(bookDetails, key, book, null),
+            try (RatingQueue queue = new RatingQueue(bookDetails, null)) {
+                batch.run(page, sources, criteria, queue,
                         (position, total) -> {
                             int found = batch.found;
                             post(() -> {

@@ -29,6 +29,12 @@ import static org.junit.Assert.fail;
 @Config(sdk = 34)
 @SQLiteMode(SQLiteMode.Mode.NATIVE)
 public class OpenLibraryRatingsTest {
+    @org.junit.After public void releaseStores() {
+        Context app = RuntimeEnvironment.getApplication();
+        OpenLibraryRatings.get(app).close();
+        BookDetailsStore.get(app).close();
+    }
+
     @Test public void projectsExactLocalRatingsWithoutOverwritingOnlineOrMatchingAmbiguousWorks() throws Exception {
         Context app = RuntimeEnvironment.getApplication();
         OpenLibraryRatings source = OpenLibraryRatings.get(app);
@@ -85,6 +91,39 @@ public class OpenLibraryRatingsTest {
                 assertEquals("2026-11-30", source.current().date);
                 assertEquals(5L, source.current().works);
             }
+        }
+    }
+
+    @Test public void interruptedImportAndCatalogPassResumeWithoutReplacingThePreviousSnapshot() throws Exception {
+        Context app = RuntimeEnvironment.getApplication();
+        OpenLibraryRatings ratings = OpenLibraryRatings.get(app);
+        ratings.install(pack("2026-10-30", "[\"OL1W\",8,2,[\"До\"],[\"Мира Лунная\"]]"), n -> {});
+        String[] data = new String[8193];
+        for (int i = 0; i < data.length; i++) {
+            data[i] = "[\"OL" + (i + 1) + "W\",17,4,[\"Свет " + i + "\"],[\"Мира Лунная\"]]";
+        }
+        long[] last = {0};
+        try {
+            ratings.installDownloaded(pack("2026-11-30", data), n -> last[0] = n,
+                    "2026-11-30", "verified", () -> last[0] < 8192);
+            fail("Expected interruption");
+        } catch (java.io.InterruptedIOException expected) {
+            assertEquals("2026-10-30", ratings.current().date);
+        }
+        List<Long> resumed = new java.util.ArrayList<>();
+        assertEquals(8193, ratings.installDownloaded(pack("2026-11-30", data), resumed::add,
+                "2026-11-30", "verified", () -> true).works);
+        assertEquals(Long.valueOf(8192), resumed.get(0));
+        try (CatalogDb db = new CatalogDb(app, null)) {
+            List<Inpx.Book> books = new java.util.ArrayList<>();
+            for (int i = 0; i < 805; i++) books.add(book("Свет " + i, "Лунная Мира", "" + i));
+            db.replaceDirect("src", books);
+            last[0] = 0;
+            assertFalse(ratings.applyTo(db, "src", () -> last[0] == 0, n -> last[0] = n).completed);
+            assertEquals(800, db.ratedCount("src"));
+            assertEquals(5, ratings.applyTo(db, "src", () -> true, n -> last[0] = n).matched);
+            assertEquals(805, last[0]);
+            assertEquals(805, db.ratedCount("src"));
         }
     }
 

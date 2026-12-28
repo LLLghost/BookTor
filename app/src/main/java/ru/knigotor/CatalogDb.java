@@ -825,6 +825,18 @@ public final class CatalogDb extends SQLiteOpenHelper {
         return readRankedRows(request.sql, request.args, limit, 0);
     }
 
+    // The title index covers this query. Only materialize books for titles in the snapshot.
+    Map<String, Long> ratingTitles(String sourceKey, String after) {
+        Map<String, Long> result = new LinkedHashMap<>();
+        String range = after == null ? "" : " AND title_key > ?";
+        String[] args = after == null ? new String[]{sourceKey} : new String[]{sourceKey, after};
+        try (Cursor rows = getReadableDatabase().rawQuery("SELECT title_key, count(*) FROM books WHERE "
+                + SOURCE_MATCH + range + " GROUP BY title_key ORDER BY title_key LIMIT 800", args)) {
+            while (rows.moveToNext()) result.put(rows.getString(0), rows.getLong(1));
+        }
+        return result;
+    }
+
     List<RankedRow> collectionTitleRows(String sourceKey, List<String> normalizedTitles,
                                         int media, Set<String> excludedGenres) {
         return collectionTitleRows(sourceKey, normalizedTitles, media, excludedGenres, 0);

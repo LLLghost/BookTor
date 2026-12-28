@@ -67,6 +67,8 @@ public final class RatingsPackDownloadTest {
     }
 
     @Test public void restrictsRedirectsAndSchedulesOnlyUnmeteredWifi() throws Exception {
+        assertTrue(RatingsPackDownload.permitted(new URI("https://github.com/LLLghost/BookTor/releases/download/ratings-data/manifest-v1.json")));
+        assertFalse(RatingsPackDownload.permitted(new URI("https://github.com/LLLghost/KnigoTorrent/releases/download/ratings-data/manifest-v1.json")));
         assertFalse(RatingsPackDownload.permitted(new URI("http://release-assets.githubusercontent.com/asset")));
         assertFalse(RatingsPackDownload.permitted(new URI("https://release-assets.githubusercontent.com.example.org/asset")));
         assertFalse(RatingsPackDownload.permitted(new URI("https://github.com/other/repo/releases/download/data/asset")));

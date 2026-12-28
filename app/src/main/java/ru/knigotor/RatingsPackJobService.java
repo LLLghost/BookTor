@@ -28,10 +28,12 @@ import java.util.function.BooleanSupplier;
 public final class RatingsPackJobService extends JobService {
     static final int PERIODIC = 0x4F4C5041;
     static final int FIRST = 0x4F4C5042;
+    static final int LOCAL = 0x4F4C5043;
     private static final long INTERVAL = TimeUnit.DAYS.toMillis(1);
     private static final String PREFS = "ratings-pack-sync";
     private static final String ENABLED = "automatic-wifi";
     private static final String LAST_OK = "last-success";
+    static volatile long importing;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -64,6 +66,26 @@ public final class RatingsPackJobService extends JobService {
         }
     }
 
+    static void catalogChanged(Context context) {
+        JobScheduler jobs = context.getSystemService(JobScheduler.class);
+        if (jobs == null) return;
+        // A newly indexed library also needs a snapshot already installed on this device.
+        jobs.schedule(new JobInfo.Builder(LOCAL, new ComponentName(context, RatingsPackJobService.class))
+                .setMinimumLatency(5000).setPersisted(true).build());
+        schedule(context);
+    }
+
+    private void applyLocal() throws IOException {
+        OpenLibraryRatings ratings = OpenLibraryRatings.get(this);
+        for (CatalogSearch.Source source : BackgroundRatings.indexedSources(this)) {
+            if (Thread.currentThread().isInterrupted()) return;
+            long matched = ratings.current() == null
+                    ? ratings.applyStarter(source.database, source.sourceKey)
+                    : ratings.applyTo(source.database, source.sourceKey, () -> true, n -> {}).matched;
+            if (matched > 0) BackgroundRatings.scoresChanged();
+        }
+    }
+
     static void markChecked(Context context) {
         preferences(context).edit().putLong(LAST_OK, System.currentTimeMillis()).apply();
     }
@@ -90,7 +112,24 @@ public final class RatingsPackJobService extends JobService {
     }
 
     @Override public boolean onStartJob(JobParameters parameters) {
+        if (parameters.getJobId() == LOCAL) {
+            active.put(parameters, worker.submit(() -> {
+                try {
+                    applyLocal();
+                } catch (IOException | RuntimeException error) {
+                    Log.w("RatingsPackJobService", "Could not apply local ratings");
+                } finally {
+                    main.post(() -> {
+                        if (active.remove(parameters) != null) jobFinished(parameters, false);
+                    });
+                }
+            }));
+            return true;
+        }
         if (!enabled(this) || fresh(this)) return false;
+        for (JobParameters existing : active.keySet()) {
+            if (existing.getJobId() != LOCAL) return false;
+        }
         ConnectivityManager manager = getSystemService(ConnectivityManager.class);
         Network network = manager == null ? null : manager.getActiveNetwork();
         if (network == null) return false;
@@ -101,12 +140,13 @@ public final class RatingsPackJobService extends JobService {
             boolean retry = false;
             try {
                 if (fresh(this)) return;
-                RatingsPackDownload.update(this, network::openConnection, allowed, n -> {}, n -> {});
+                RatingsPackDownload.update(this, network::openConnection, allowed, n -> {}, n -> importing = n);
                 if (allowed.getAsBoolean()) markChecked(this);
             } catch (IOException | RuntimeException error) {
                 retry = allowed.getAsBoolean();
                 Log.w("RatingsPackJobService", "No ratings update installed");
             } finally {
+                importing = 0;
                 final boolean reschedule = retry && parameters.getJobId() == FIRST;
                 main.post(() -> {
                     if (active.remove(parameters) != null) jobFinished(parameters, reschedule);
@@ -127,7 +167,7 @@ public final class RatingsPackJobService extends JobService {
     @Override public boolean onStopJob(JobParameters parameters) {
         Future<?> work = active.remove(parameters);
         if (work != null) work.cancel(true);
-        return work != null && enabled(this) && parameters.getJobId() == FIRST;
+        return work != null && (parameters.getJobId() == LOCAL || (enabled(this) && parameters.getJobId() == FIRST));
     }
 
     @Override public void onDestroy() {

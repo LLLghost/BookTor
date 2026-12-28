@@ -15,14 +15,11 @@ import android.util.Log;
 import ru.knigotor.core.Inpx;
 
 import java.io.IOException;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -30,8 +27,9 @@ import java.util.function.BooleanSupplier;
 final class BackgroundRatings {
     static final int PERIODIC_JOB_ID = 0x52415445;
     static final int IMMEDIATE_JOB_ID = 0x52415446;
-    static final int BATCH_SIZE = 12;
-    private static final int PRIORITY_LIMIT = BATCH_SIZE / 2;
+    static final int CONTINUE_JOB_ID = 0x52415447;
+    static final int BATCH_SIZE = 24;
+    private static final int PRIORITY_LIMIT = 4;
     private static final long INTERVAL = TimeUnit.MINUTES.toMillis(15);
     private static final long EXHAUSTED_RECHECK = TimeUnit.DAYS.toMillis(1);
     private static final String TAG = "BackgroundRatings";
@@ -60,7 +58,7 @@ final class BackgroundRatings {
 
     static Settings settings(Context context) {
         SharedPreferences values = preferences(context);
-        return new Settings(values.getBoolean("enabled", false), values.getBoolean("wifi-only", false),
+        return new Settings(values.getBoolean("enabled", true), values.getBoolean("wifi-only", true),
                 values.getBoolean("requires-charging", false));
     }
 
@@ -74,6 +72,7 @@ final class BackgroundRatings {
         if (changed || !enabled) {
             scheduler.cancel(PERIODIC_JOB_ID);
             scheduler.cancel(IMMEDIATE_JOB_ID);
+            scheduler.cancel(CONTINUE_JOB_ID);
         }
         if (!enabled) return;
         ensureScheduled(context, scheduler, updated);
@@ -83,7 +82,25 @@ final class BackgroundRatings {
     static synchronized void reconcile(Context context) {
         Settings current = settings(context);
         JobScheduler scheduler = context.getSystemService(JobScheduler.class);
-        if (scheduler != null && current.enabled) ensureScheduled(context, scheduler, current);
+        if (scheduler == null || !current.enabled) return;
+        ensureScheduled(context, scheduler, current);
+        resume(context, 0);
+    }
+
+    static synchronized void resume(Context context, int completed) {
+        Settings current = settings(context);
+        if (!current.enabled) return;
+        JobScheduler scheduler = context.getSystemService(JobScheduler.class);
+        int next = completed == IMMEDIATE_JOB_ID ? CONTINUE_JOB_ID : IMMEDIATE_JOB_ID;
+        if (scheduler == null || scheduler.getPendingJob(next) != null) return;
+        if (completed != CONTINUE_JOB_ID && scheduler.getPendingJob(CONTINUE_JOB_ID) != null) return;
+        schedule(scheduler, job(context, next, current));
+    }
+
+    static void indexed(Context context, String key) {
+        preferences(context).edit().remove("sweep." + key).remove("position." + key).apply();
+        reconcile(context);
+        RatingsPackJobService.catalogChanged(context);
     }
 
     private static void ensureScheduled(Context context, JobScheduler scheduler, Settings current) {
@@ -105,6 +122,7 @@ final class BackgroundRatings {
             builder.setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY);
         }
         if (id == PERIODIC_JOB_ID) builder.setPeriodic(INTERVAL);
+        else builder.setMinimumLatency(5000);
         return builder.build();
     }
 
@@ -137,21 +155,25 @@ final class BackgroundRatings {
         });
     }
 
-    // The supplied connection belongs to this job's network, independent of the app's default route.
-    static void runBatch(Context context, RatingsProvider.Connection connection, BooleanSupplier allowed) {
-        if (!allowed.getAsBoolean() || Thread.currentThread().isInterrupted()) return;
+    // Work in bounded windows. Android may interrupt a job at any point.
+    static boolean runBatch(Context context, RatingsProvider.Connection connection, BooleanSupplier allowed) {
+        if (!allowed.getAsBoolean()) return false;
         List<CatalogSearch.Source> sources = indexedSources(context);
-        if (sources.isEmpty()) return;
-        Batch batch = new Batch(BookDetailsStore.get(context), connection, allowed);
-        try {
-            batch.checkCurrentSearch(sources, priority);
-            batch.checkCatalog(sources, preferences(context));
-        } finally {
-            if (batch.changed) scoresChanged();
+        if (sources.isEmpty()) return false;
+        long deadline = android.os.SystemClock.elapsedRealtime() + TimeUnit.MINUTES.toMillis(4);
+        SharedPreferences progress = preferences(context);
+        try (RatingQueue queue = new RatingQueue(BookDetailsStore.get(context), connection)) {
+            for (int window = 0; window < 8 && allowed.getAsBoolean(); window++) {
+                if (android.os.SystemClock.elapsedRealtime() >= deadline) return true;
+                boolean more = runWindow(sources, progress, window == 0 ? priority : null, queue,
+                        () -> allowed.getAsBoolean() && android.os.SystemClock.elapsedRealtime() < deadline);
+                if (!more) return false;
+            }
+            return allowed.getAsBoolean();
         }
     }
 
-    private static List<CatalogSearch.Source> indexedSources(Context context) {
+    static List<CatalogSearch.Source> indexedSources(Context context) {
         Map<String, CatalogSearch.Source> indexed = new LinkedHashMap<>();
         for (SourceRegistry.Source source : SourceRegistry.get(context).all()) {
             if (source.opds() || Thread.currentThread().isInterrupted()) continue;
@@ -167,7 +189,7 @@ final class BackgroundRatings {
         return new ArrayList<>(indexed.values());
     }
 
-    private static final class Priority {
+    static final class Priority {
         final CatalogSearch.Query query;
         final String scope;
 
@@ -177,146 +199,109 @@ final class BackgroundRatings {
         }
     }
 
-    private static final class Batch {
-        final BookDetailsStore details;
-        final RatingsProvider.Connection connection;
-        final BooleanSupplier allowed;
-        int attempted;
-        boolean changed;
+    private static final class Target {
+        final CatalogSearch.Source source;
+        final Inpx.Book book;
+        final long rowId;
 
-        Batch(BookDetailsStore details, RatingsProvider.Connection connection, BooleanSupplier allowed) {
-            this.details = details;
-            this.connection = connection;
-            this.allowed = allowed;
+        Target(CatalogSearch.Source source, Inpx.Book book, long rowId) {
+            this.source = source;
+            this.book = book;
+            this.rowId = rowId;
         }
 
-        private boolean available() {
-            return !Thread.currentThread().isInterrupted() && allowed.getAsBoolean();
-        }
-
-        private void checkCurrentSearch(List<CatalogSearch.Source> sources, Priority focus) {
-            if (focus == null || !available()) return;
-            CatalogSearch.Query query = focus.query;
-            Map<CatalogSearch.Source, List<Inpx.Book>> matches = new LinkedHashMap<>();
-            for (CatalogSearch.Source source : sources) {
-                if (!available()) return;
-                if (focus.scope != null && !focus.scope.equals(source.sourceKey)) continue;
-                try {
-                    List<Inpx.Book> books = source.database.unrated(source.sourceKey, query.text, query.author,
-                            query.language, query.genre, query.excluded, query.media, PRIORITY_LIMIT);
-                    if (!books.isEmpty()) matches.put(source, books);
-                } catch (RuntimeException error) {
-                    Log.w(TAG, "Could not prioritize rating source", error);
-                }
-            }
-            for (int row = 0; row < PRIORITY_LIMIT; row++) {
-                for (Map.Entry<CatalogSearch.Source, List<Inpx.Book>> entry : matches.entrySet()) {
-                    if (attempted >= PRIORITY_LIMIT || !available()) return;
-                    if (row >= entry.getValue().size()) continue;
-                    try {
-                        check(entry.getKey(), entry.getValue().get(row));
-                    } catch (IOException ignored) {
-                        // Unavailable providers do not leave a negative cache entry.
-                    } catch (RuntimeException error) {
-                        Log.w(TAG, "Could not save priority rating", error);
-                    }
-                }
-            }
-        }
-
-        private void checkCatalog(List<CatalogSearch.Source> sources, SharedPreferences progress) {
-            String last = progress.getString(LAST_SOURCE, "");
-            int start = 0;
-            for (int index = 0; index < sources.size(); index++) {
-                if (sources.get(index).sourceKey.equals(last)) start = (index + 1) % sources.size();
-            }
-            Deque<Crawl> remaining = new ArrayDeque<>();
-            for (int index = 0; index < sources.size(); index++) {
-                remaining.addLast(new Crawl(sources.get((start + index) % sources.size()), progress));
-            }
-            while (attempted < BATCH_SIZE && available() && !remaining.isEmpty()) {
-                Crawl crawl = remaining.removeFirst();
-                try {
-                    CatalogDb.RankedRow candidate = crawl.next();
-                    if (candidate == null) continue;
-                    progress.edit().putString(LAST_SOURCE, crawl.source.sourceKey).apply();
-                    try {
-                        check(crawl.source, candidate.book);
-                        if (!available()) return;
-                        crawl.advance(candidate.rowId);
-                    } catch (IOException unavailable) {
-                        if (!available()) return;
-                        if (!crawl.retryLater(candidate.rowId)) continue;
-                    }
-                    remaining.addLast(crawl);
-                } catch (RuntimeException error) {
-                    Log.w(TAG, "Could not update rating source", error);
-                }
-            }
-        }
-
-        private void check(CatalogSearch.Source source, Inpx.Book book) throws IOException {
-            if (!available()) return;
-            attempted++;
-            CatalogDb.Rating previous = source.database.rating(source.sourceKey, book);
-            CatalogDb.Rating result = BookRatings.fetch(details, source.sourceKey, book, connection);
-            if (!available() || source.database.saveRating(source.sourceKey, result) == 0) return;
-            Double oldScore = previous == null ? null : previous.score;
-            changed |= !Objects.equals(oldScore, result.score)
-                    || (result.score != null && previous != null && previous.votes != result.votes);
+        String key() {
+            return source.sourceKey + '\0' + CatalogDb.ratingKey(book);
         }
     }
 
-    private static final class Crawl {
-        final CatalogSearch.Source source;
-        final SharedPreferences progress;
-        final String positionKey;
-        final String retryKey;
-        final String nextSweepKey;
-        final Deque<CatalogDb.RankedRow> rows = new ArrayDeque<>();
-        long afterId;
-        boolean wrapped;
-
-        Crawl(CatalogSearch.Source source, SharedPreferences progress) {
-            this.source = source;
-            this.progress = progress;
-            positionKey = "position." + source.sourceKey;
-            retryKey = "retry." + source.sourceKey;
-            nextSweepKey = "sweep." + source.sourceKey;
-            afterId = progress.getLong(positionKey, 0);
+    private static List<Target> targets(List<CatalogSearch.Source> sources, SharedPreferences progress,
+                                        Priority focus, BooleanSupplier allowed) {
+        Map<String, Target> selected = new LinkedHashMap<>();
+        String last = progress.getString(LAST_SOURCE, "");
+        int start = 0;
+        for (int i = 0; i < sources.size(); i++) {
+            if (sources.get(i).sourceKey.equals(last)) start = (i + 1) % sources.size();
         }
-
-        CatalogDb.RankedRow next() {
-            long now = System.currentTimeMillis();
-            if (progress.getLong(nextSweepKey, 0) > now) return null;
+        List<List<Target>> pages = new ArrayList<>();
+        for (int i = 0; i < sources.size(); i++) {
+            if (!allowed.getAsBoolean()) return Collections.emptyList();
+            CatalogSearch.Source source = sources.get((start + i) % sources.size());
+            String key = source.sourceKey;
+            CatalogDb db = source.database;
+            if (focus != null && (focus.scope == null || focus.scope.equals(key)) && selected.size() < PRIORITY_LIMIT) {
+                CatalogSearch.Query q = focus.query;
+                for (Inpx.Book book : db.unrated(key, q.text, q.author, q.language, q.genre, q.excluded,
+                        q.media, PRIORITY_LIMIT - selected.size())) {
+                    Target target = new Target(source, book, 0);
+                    selected.put(target.key(), target);
+                }
+            }
+            if (progress.getLong("sweep." + key, 0) > System.currentTimeMillis()) continue;
+            long position = progress.getLong("position." + key, 0);
+            List<CatalogDb.RankedRow> rows = db.ratingCandidates(key, position, BATCH_SIZE);
+            if (rows.isEmpty() && position != 0) {
+                progress.edit().remove("position." + key).apply();
+                rows = db.ratingCandidates(key, 0, BATCH_SIZE);
+            }
             if (rows.isEmpty()) {
-                rows.addAll(source.database.ratingCandidates(source.sourceKey, afterId, BATCH_SIZE));
-                if (rows.isEmpty() && afterId != 0 && !wrapped) {
-                    wrapped = true;
-                    afterId = 0;
-                    rows.addAll(source.database.ratingCandidates(source.sourceKey, afterId, BATCH_SIZE));
+                progress.edit().putLong("sweep." + key, System.currentTimeMillis() + EXHAUSTED_RECHECK).apply();
+                continue;
+            }
+            List<Target> page = new ArrayList<>();
+            for (CatalogDb.RankedRow row : rows) page.add(new Target(source, row.book, row.rowId));
+            pages.add(page);
+        }
+        // Round-robin across all sources, even when a search or a language filter is active.
+        for (int row = 0; row < BATCH_SIZE && selected.size() < BATCH_SIZE; row++) {
+            for (List<Target> page : pages) {
+                if (row >= page.size() || selected.size() >= BATCH_SIZE) continue;
+                Target target = page.get(row);
+                selected.putIfAbsent(target.key(), target);
+            }
+        }
+        return new ArrayList<>(selected.values());
+    }
+
+    static boolean runWindow(List<CatalogSearch.Source> sources, SharedPreferences progress, Priority focus,
+                             CatalogRatingBatch.Lookup lookup, BooleanSupplier allowed) {
+        List<Target> books = targets(sources, progress, focus, allowed);
+        int failed = 0;
+        boolean changed = false;
+        try {
+            for (int i = 0; i < books.size(); i++) {
+                if (!allowed.getAsBoolean()) return true;
+                Target current = books.get(i);
+                String key = current.source.sourceKey;
+                Inpx.Book book = current.book;
+                CatalogDb db = current.source.database;
+                lookup.prepare(key, book);
+                if (i + 1 < books.size()) {
+                    Target next = books.get(i + 1);
+                    lookup.prepare(next.source.sourceKey, next.book);
                 }
-                if (rows.isEmpty()) {
-                    progress.edit().putLong(positionKey, 0).remove(retryKey)
-                            .putLong(nextSweepKey, now + EXHAUSTED_RECHECK).apply();
+                try {
+                    CatalogDb.Rating result = lookup.fetch(key, book);
+                    if (!allowed.getAsBoolean()) return true;
+                    CatalogDb.Rating old = db.rating(key, book);
+                    // A concurrent pack import or card request may already have supplied a score.
+                    if (old == null || old.score == null || (result.score != null && old.checkedAt < result.checkedAt
+                            && System.currentTimeMillis() - old.checkedAt >= TimeUnit.DAYS.toMillis(30))) {
+                        if (db.saveRating(key, result) > 0 && result.score != null) changed = true;
+                    }
+                    failed = 0;
+                } catch (IOException unavailable) {
+                    // A failed request is still eligible on the next sweep. Back off during outages.
+                    if (!allowed.getAsBoolean()) return true;
+                    if (++failed >= 3) return false;
+                }
+                if (current.rowId > 0) {
+                    progress.edit().putLong("position." + key, current.rowId).putString(LAST_SOURCE, key).apply();
                 }
             }
-            return rows.pollFirst();
-        }
-
-        void advance(long rowId) {
-            afterId = rowId;
-            progress.edit().putLong(positionKey, rowId).remove(retryKey).apply();
-        }
-
-        boolean retryLater(long rowId) {
-            if (progress.getLong(retryKey, 0) != rowId) {
-                progress.edit().putLong(retryKey, rowId).apply();
-                return false;
-            }
-            // Keep a single retry on the next job, then let other records progress.
-            advance(rowId);
-            return true;
+            return books.size() == BATCH_SIZE;
+        } finally {
+            if (changed) scoresChanged();
         }
     }
 }

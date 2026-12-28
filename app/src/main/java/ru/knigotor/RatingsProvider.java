@@ -89,13 +89,20 @@ final class RatingsProvider {
 
     static Result lookup(String title, String author, String isbn, List<String> titleAliases,
                          List<String> authorAliases, String fantlabWorkUrl, Connection opener) throws IOException {
+        return lookup(title, author, isbn, titleAliases, authorAliases, fantlabWorkUrl, opener, Stage.BOTH);
+    }
+
+    enum Stage { BOTH, FANTLAB, OPEN_LIBRARY }
+
+    static Result lookup(String title, String author, String isbn, List<String> titleAliases,
+                         List<String> authorAliases, String fantlabWorkUrl, Connection opener, Stage stage) throws IOException {
         checkInterrupted();
         Search search = new Search(title, author, isbn, titleAliases, authorAliases);
         if (search.titles.isEmpty() || (search.authorKeys.isEmpty() && search.isbn.isEmpty())) return null;
         long started = System.nanoTime();
         long deadline = started + LOOKUP_TIMEOUT;
         IOException fantlabError = null;
-        if (!search.authorKeys.isEmpty()) {
+        if (stage != Stage.OPEN_LIBRARY && !search.authorKeys.isEmpty()) {
             try {
                 Result result = findFantlab(search, fantlabWorkUrl, started + FANTLAB_TIMEOUT, opener);
                 if (result != null) return result;
@@ -105,6 +112,10 @@ final class RatingsProvider {
             }
         }
 
+        if (stage == Stage.FANTLAB) {
+            if (fantlabError != null) throw fantlabError;
+            return null;
+        }
         Result result = findOpenLibrary(search, deadline, opener);
         if (result == null && fantlabError != null) throw fantlabError;
         return result;

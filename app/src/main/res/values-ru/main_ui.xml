@@ -64,7 +64,7 @@
     <string name="main_enter_address">Указать адрес</string>
     <string name="main_load_on_discover_and_in_book_details">Искать на ФантЛабе, в Open Library, Internet Archive и Project Gutenberg</string>
     <string name="main_use_cached_covers">Только из файлов и кэша</string>
-    <string name="main_update_in_the_background">Обновлять в фоне</string>
+    <string name="main_update_in_the_background">Все библиотеки в фоне</string>
     <string name="main_network">Сеть</string>
     <string name="main_only_while_charging_70">Только на зарядке</string>
     <string name="main_save">Сохранить</string>
@@ -224,4 +224,6 @@
     <string name="main_online_list_ratings">Оценки в сети при сортировке «По оценке»</string>
     <string name="main_ratings_offline">Нет сети · Повторить</string>
     <string name="main_ratings_retry">Найдено %1$d · Повторить поиск</string>
+    <string name="main_ratings_coverage">Записей с оценкой: %1$s из %2$s</string>
+    <string name="main_ratings_background_detail">После индексации BookTor проверяет книги во всех библиотеках, независимо от фильтров. Для поиска на ФантЛабе и в Open Library могут передаваться название, автор и ISBN. Android может приостанавливать проверку. Пакет Open Library обновляется отдельно в разделе «Оценки книг».</string>
 </resources>

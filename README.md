@@ -18,7 +18,7 @@ The interface follows Android's primary language by default: Russian for Russian
 
 Indexing runs in the background while the app is minimized. Allow notifications when prompted to see indexing progress. Android can still limit background work; if indexing is interrupted, reopen Booktor to resume the saved queue.
 
-Sorting by rating uses stored scores and checks up to 12 unrated works at a time while you browse. The app includes a small offline selection from Open Library. In **Settings → Book ratings**, you can disable online checks for the list, download a ratings pack or let Booktor update it automatically on unmetered Wi-Fi. A local `.jsonl.gz` can still be imported manually. FantLab remains the preferred rating source; when no matching local rating is available, Booktor can look it up online.
+BookTor automatically checks all indexed libraries in the background, using Wi-Fi by default. Change the network, require charging or disable this under **Settings → Automatic rating updates**. Sorting by rating uses stored scores and checks up to 12 unrated works at a time while you browse. The app includes a small offline selection from Open Library. In **Settings → Book ratings**, you can disable online checks for the list, download a ratings pack or let Booktor update it automatically on unmetered Wi-Fi. A local `.jsonl.gz` can still be imported manually. FantLab remains the preferred rating source; when no matching local rating is available, Booktor can look it up online.
 
 **Discover** shows named shelves from your catalogs and public lists from Open Library. Booktor matches online lists to locally available books. Recent download genres affect shelf order on the device; download history does not leave the app.
 

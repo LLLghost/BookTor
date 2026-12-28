@@ -70,9 +70,13 @@ final class OpenLibraryRatings extends SQLiteOpenHelper {
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE info (id INTEGER PRIMARY KEY CHECK (id = 1), snapshot TEXT NOT NULL,"
                 + " token TEXT NOT NULL, works INTEGER NOT NULL)");
-        db.execSQL("CREATE TABLE rating (work TEXT PRIMARY KEY, total INTEGER NOT NULL,"
+        createDataTables(db, "");
+    }
+
+    private static void createDataTables(SQLiteDatabase db, String prefix) {
+        db.execSQL("CREATE TABLE " + prefix + "rating (work TEXT PRIMARY KEY, total INTEGER NOT NULL,"
                 + " votes INTEGER NOT NULL) WITHOUT ROWID");
-        db.execSQL("CREATE TABLE match (title TEXT NOT NULL, author TEXT NOT NULL, work TEXT NOT NULL,"
+        db.execSQL("CREATE TABLE " + prefix + "match (title TEXT NOT NULL, author TEXT NOT NULL, work TEXT NOT NULL,"
                 + " PRIMARY KEY(title, author, work)) WITHOUT ROWID");
     }
 
@@ -106,20 +110,21 @@ final class OpenLibraryRatings extends SQLiteOpenHelper {
 
     // A corrupt file, interrupted transfer or SQLite failure must not replace the previous snapshot.
     Snapshot install(InputStream input, LongConsumer progress) throws IOException {
-        return install(input, progress, null, () -> true);
+        return install(input, progress, null, null, () -> true);
     }
 
-    Snapshot installDownloaded(InputStream input, LongConsumer progress, String date,
+    Snapshot installDownloaded(InputStream input, LongConsumer progress, String date, String digest,
                                BooleanSupplier allowed) throws IOException {
-        return install(input, progress, date, allowed);
+        return install(input, progress, date, digest, allowed);
     }
 
     private synchronized Snapshot install(InputStream input, LongConsumer progress, String expectedDate,
-                                          BooleanSupplier allowed) throws IOException {
+                                          String digest, BooleanSupplier allowed) throws IOException {
         if (input == null) throw invalid();
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(
                 new GZIPInputStream(input, 64 * 1024), StandardCharsets.UTF_8.newDecoder()), 64 * 1024)) {
-            String first = line(reader);
+            Lines lines = new Lines(reader);
+            String first = lines.next();
             if (first == null) throw invalid();
             JSONObject header = new JSONObject(first);
             String date = header.optString("snapshot");
@@ -134,52 +139,85 @@ final class OpenLibraryRatings extends SQLiteOpenHelper {
             }
             if (!allowed.getAsBoolean()) throw new InterruptedIOException();
             SQLiteDatabase db = getWritableDatabase();
-            db.beginTransactionNonExclusive();
-            try (SQLiteStatement load = db.compileStatement("INSERT INTO rating VALUES (?, ?, ?)");
-                 SQLiteStatement pair = db.compileStatement("INSERT OR IGNORE INTO match VALUES (?, ?, ?)")) {
-                db.execSQL("DELETE FROM match");
-                db.execSQL("DELETE FROM rating");
-                long rows = 0, characters = 0, pairs = 0;
-                String line;
-                while ((line = line(reader)) != null) {
-                    TorrentRanges.checkInterrupted();
-                    if ((rows & 4095) == 0 && !allowed.getAsBoolean()) throw new InterruptedIOException();
-                    characters += line.length();
-                    if (++rows > MAX_ROWS || characters > MAX_CHARS) throw invalid();
-                    JSONArray row = new JSONArray(line);
-                    if (row.length() != 5) throw invalid();
-                    String id = row.getString(0);
-                    long sum = row.getLong(1), votes = row.getLong(2);
-                    if (!WORK.matcher(id).matches() || votes <= 0 || votes > 100_000_000L
-                            || sum < votes || sum > votes * 5) throw invalid();
-                    Set<String> titles = names(row.getJSONArray(3), MAX_TITLES, false);
-                    Set<String> authors = names(row.getJSONArray(4), MAX_AUTHORS, true);
-                    pairs += (long) titles.size() * authors.size();
-                    if (pairs > MAX_PAIRS) throw invalid();
-                    load.bindString(1, id);
-                    load.bindLong(2, sum);
-                    load.bindLong(3, votes);
-                    load.executeInsert();
-                    pair.bindString(3, id);
-                    for (String title : titles) {
-                        pair.bindString(1, title);
-                        for (String author : authors) {
-                            pair.bindString(2, author);
-                            pair.executeInsert();
-                        }
+            // Keep the live tables readable until the entire verified snapshot is ready.
+            db.execSQL("CREATE TABLE IF NOT EXISTS import_progress (id INTEGER PRIMARY KEY, digest TEXT,"
+                    + " processed INTEGER, chars INTEGER, pairs INTEGER, position INTEGER)");
+            long rows = 0, characters = 0, pairs = 0;
+            if (digest != null) {
+                try (Cursor saved = db.rawQuery("SELECT processed, chars, pairs, position FROM import_progress"
+                        + " WHERE id=1 AND digest=?", new String[]{digest})) {
+                    if (saved.moveToFirst()) {
+                        rows = saved.getLong(0);
+                        characters = saved.getLong(1);
+                        pairs = saved.getLong(2);
+                        lines.skipTo(saved.getLong(3));
+                        progress.accept(rows);
                     }
-                    if ((rows & 4095) == 0) progress.accept(rows);
+                }
+            }
+            db.beginTransactionNonExclusive();
+            try {
+                if (rows == 0) {
+                    db.execSQL("DELETE FROM import_progress");
+                    db.execSQL("DROP TABLE IF EXISTS incoming_rating");
+                    db.execSQL("DROP TABLE IF EXISTS incoming_match");
+                    createDataTables(db, "incoming_");
+                }
+                try (SQLiteStatement load = db.compileStatement("INSERT INTO incoming_rating VALUES (?, ?, ?)");
+                     SQLiteStatement pair = db.compileStatement("INSERT OR IGNORE INTO incoming_match VALUES (?, ?, ?)")) {
+                    String line;
+                    while ((line = lines.next()) != null) {
+                        TorrentRanges.checkInterrupted();
+                        if ((rows & 4095) == 0 && !allowed.getAsBoolean()) throw new InterruptedIOException();
+                        characters += line.length();
+                        if (++rows > MAX_ROWS || characters > MAX_CHARS) throw invalid();
+                        JSONArray row = new JSONArray(line);
+                        if (row.length() != 5) throw invalid();
+                        String id = row.getString(0);
+                        long sum = row.getLong(1), votes = row.getLong(2);
+                        if (!WORK.matcher(id).matches() || votes <= 0 || votes > 100_000_000L
+                                || sum < votes || sum > votes * 5) throw invalid();
+                        Set<String> titles = names(row.getJSONArray(3), MAX_TITLES, false);
+                        Set<String> authors = names(row.getJSONArray(4), MAX_AUTHORS, true);
+                        pairs += (long) titles.size() * authors.size();
+                        if (pairs > MAX_PAIRS) throw invalid();
+                        load.bindString(1, id);
+                        load.bindLong(2, sum);
+                        load.bindLong(3, votes);
+                        load.executeInsert();
+                        pair.bindString(3, id);
+                        for (String title : titles) {
+                            pair.bindString(1, title);
+                            for (String author : authors) {
+                                pair.bindString(2, author);
+                                pair.executeInsert();
+                            }
+                        }
+                        if (digest != null && rows % 8192 == 0) {
+                            db.execSQL("INSERT OR REPLACE INTO import_progress VALUES (1, ?, ?, ?, ?, ?)",
+                                    new Object[]{digest, rows, characters, pairs, lines.position});
+                            db.setTransactionSuccessful();
+                            db.endTransaction();
+                            db.beginTransactionNonExclusive();
+                        }
+                        if ((rows & 4095) == 0) progress.accept(rows);
+                    }
                 }
                 if (rows == 0) throw invalid();
                 TorrentRanges.checkInterrupted();
                 if (!allowed.getAsBoolean()) throw new InterruptedIOException();
+                db.execSQL("DROP TABLE match");
+                db.execSQL("DROP TABLE rating");
+                db.execSQL("ALTER TABLE incoming_match RENAME TO match");
+                db.execSQL("ALTER TABLE incoming_rating RENAME TO rating");
+                db.execSQL("DELETE FROM import_progress");
                 Snapshot snapshot = new Snapshot(date, UUID.randomUUID().toString(), rows);
                 db.execSQL("INSERT OR REPLACE INTO info VALUES (1, ?, ?, ?)",
                         new Object[]{snapshot.date, snapshot.token, snapshot.works});
                 db.setTransactionSuccessful();
                 return snapshot;
             } finally {
-                db.endTransaction();
+                if (db.inTransaction()) db.endTransaction();
             }
         } catch (JSONException | IllegalStateException | android.database.SQLException
                  | DateTimeParseException | EOFException | ZipException | CharacterCodingException e) {
@@ -187,14 +225,51 @@ final class OpenLibraryRatings extends SQLiteOpenHelper {
         }
     }
 
-    private static String line(BufferedReader input) throws IOException {
-        StringBuilder value = new StringBuilder(256);
-        for (int c; (c = input.read()) != -1;) {
-            if (c == '\n') return value.toString();
-            if (c != '\r') value.append((char) c);
-            if (value.length() > MAX_LINE) throw invalid();
+    // Bounded lines, with an exact decoded character offset including CR/LF for resumption.
+    private static final class Lines {
+        final BufferedReader reader;
+        final char[] buffer = new char[16384];
+        int start, end;
+        long position;
+
+        Lines(BufferedReader reader) { this.reader = reader; }
+
+        void skipTo(long target) throws IOException {
+            while (position < target) {
+                TorrentRanges.checkInterrupted();
+                if (start < end) {
+                    int n = (int) Math.min(end - start, target - position);
+                    start += n;
+                    position += n;
+                } else {
+                    long n = reader.skip(Math.min(target - position, 65536));
+                    if (n == 0) throw invalid();
+                    position += n;
+                }
+            }
         }
-        return value.length() == 0 ? null : value.toString();
+
+        String next() throws IOException {
+            if (end < 0) return null;
+            StringBuilder value = new StringBuilder(160);
+            while (true) {
+                if (start == end) {
+                    start = 0;
+                    end = reader.read(buffer);
+                    if (end < 0) return value.length() == 0 ? null : value.toString();
+                }
+                int from = start;
+                while (start < end && buffer[start] != '\n') start++;
+                value.append(buffer, from, start - from);
+                position += start - from;
+                if (value.length() > MAX_LINE) throw invalid();
+                if (start < end) {
+                    start++;
+                    position++;
+                    return value.toString();
+                }
+            }
+        }
     }
 
     private static IOException invalid() {
@@ -302,30 +377,57 @@ final class OpenLibraryRatings extends SQLiteOpenHelper {
             return new Projection(0, true);
         }
         SQLiteDatabase db = getReadableDatabase();
-        long lastId = 0, seen = 0, written = 0;
+        // A catalog rebuild resets ol_snapshot. A different pack has a different token.
+        String prefix = "scan:" + snapshot.token + ":";
+        String after = null;
+        long seen = 0, written = 0;
+        if (state.snapshot.startsWith(prefix)) {
+            int split = state.snapshot.indexOf(':', prefix.length());
+            seen = Long.parseLong(state.snapshot.substring(prefix.length(), split));
+            after = state.snapshot.substring(split + 1);
+        }
         long now = Math.max(1, System.currentTimeMillis());
         BookDetailsStore details = BookDetailsStore.get(context);
+        int chunks = 0;
         while (allowed.getAsBoolean()) {
             TorrentRanges.checkInterrupted();
-            List<CatalogDb.RankedRow> page = catalog.discoveryWindow(sourceKey, lastId + 1, PAGE_SIZE);
-            if (page.isEmpty()) {
+            Map<String, Long> titles = catalog.ratingTitles(sourceKey, after);
+            if (titles.isEmpty()) {
                 return new Projection(written, catalog.finishOfflineRatings(sourceKey, state.revision, snapshot.token));
             }
-            List<Match> matches = match(db, page);
-            List<CatalogDb.Rating> scores = new ArrayList<>();
-            for (int i = 0; i < page.size(); i++) {
-                Inpx.Book book = page.get(i).book;
-                Match result = matches.get(i);
-                if (result == null || BookRatings.blockedReason(book, details.isbn(sourceKey, book)) != null) continue;
-                scores.add(new CatalogDb.Rating(book.archive, book.file, 2.0 * result.score / result.votes,
-                        result.votes, PROVIDER, URL + result.work, now));
+            String[] keys = titles.keySet().toArray(new String[0]);
+            String placeholders = String.join(",", java.util.Collections.nCopies(keys.length, "?"));
+            List<String> possible = new ArrayList<>();
+            try (Cursor hits = db.rawQuery("SELECT DISTINCT title FROM match WHERE title IN (" + placeholders + ")", keys)) {
+                while (hits.moveToNext()) possible.add(hits.getString(0));
             }
-            if (!allowed.getAsBoolean()) break;
-            int applied = catalog.saveOfflineRatings(sourceKey, state.revision, scores);
-            if (applied < 0) break; // The source was replaced while scanning.
-            written += applied;
-            lastId = page.get(page.size() - 1).rowId;
-            seen += page.size();
+            for (int i = 0; i < possible.size(); i += 100) {
+                List<String> group = possible.subList(i, Math.min(i + 100, possible.size()));
+                for (int offset = 0; ; offset += PAGE_SIZE) {
+                    TorrentRanges.checkInterrupted();
+                    if (!allowed.getAsBoolean()) return new Projection(written, false);
+                    List<CatalogDb.RankedRow> page = catalog.collectionTitleRows(sourceKey, group, 0, null, offset);
+                    List<Match> matches = match(db, page);
+                    List<CatalogDb.Rating> scores = new ArrayList<>();
+                    for (int n = 0; n < page.size(); n++) {
+                        Inpx.Book book = page.get(n).book;
+                        Match result = matches.get(n);
+                        if (result == null || BookRatings.blockedReason(book, details.isbn(sourceKey, book)) != null) continue;
+                        scores.add(new CatalogDb.Rating(book.archive, book.file, 2.0 * result.score / result.votes,
+                                result.votes, PROVIDER, URL + result.work, now));
+                    }
+                    int applied = catalog.saveOfflineRatings(sourceKey, state.revision, scores);
+                    if (applied < 0) return new Projection(written, false);
+                    written += applied;
+                    if (page.size() < PAGE_SIZE) break;
+                }
+            }
+            after = keys[keys.length - 1];
+            for (long count : titles.values()) seen += count;
+            // Keep the checkpoint behind committed scores. Interrupted pages are safe to replay.
+            if (chunks++ % 10 == 0 && !catalog.finishOfflineRatings(sourceKey, state.revision, prefix + seen + ":" + after)) {
+                return new Projection(written, false);
+            }
             progress.accept(seen);
         }
         return new Projection(written, false);
@@ -338,7 +440,7 @@ final class OpenLibraryRatings extends SQLiteOpenHelper {
         for (int index = 0; index < page.size(); index++) {
             Inpx.Book book = page.get(index).book;
             if (book.title.length() > MAX_NAME * 2) continue;
-            String title = CatalogDb.normalize(book.title);
+            String title = page.get(index).titleKey;
             if (title.isEmpty()) continue;
             Set<String> keys = new LinkedHashSet<>();
             for (String name : book.authors) {

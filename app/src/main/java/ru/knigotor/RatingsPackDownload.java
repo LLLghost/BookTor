@@ -32,7 +32,7 @@ import javax.net.ssl.HttpsURLConnection;
 
 /** Downloads only publisher-controlled snapshots; catalogs and download history are never sent. */
 final class RatingsPackDownload {
-    private static final URI BASE = URI.create("https://github.com/LLLghost/KnigoTorrent/releases/download/ratings-data/");
+    private static final URI BASE = URI.create("https://github.com/LLLghost/BookTor/releases/download/ratings-data/");
     private static final int MANIFEST_LIMIT = 4096;
     private static final long PACK_LIMIT = 60L * 1024 * 1024;
     private static final Pattern DATE = Pattern.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}");
@@ -100,48 +100,67 @@ final class RatingsPackDownload {
         OpenLibraryRatings.Snapshot current = ratings.current();
         boolean downloaded = false;
         if (current == null || current.date.compareTo(manifest.date) < 0) {
-            File temp = File.createTempFile("ol-download-", ".gz", context.getCacheDir());
-            try {
-                MessageDigest digest = digest();
+            // Retain a verified download across Android job cancellations. Recheck it on every retry.
+            File temp = new File(context.getCacheDir(), "ol-ratings-pending.gz");
+            if (!verified(temp, manifest, allowed, deadline)) {
                 long[] bytes = {0};
                 try (FileOutputStream out = new FileOutputStream(temp)) {
                     read(BASE.resolve(manifest.name), open, allowed, deadline, manifest.bytes, manifest.bytes,
                             (buffer, count) -> {
                                 out.write(buffer, 0, count);
-                                digest.update(buffer, 0, count);
                                 bytes[0] += count;
                                 transfer.accept(bytes[0]);
                             });
                 }
-                if (bytes[0] != manifest.bytes || !manifest.sha256.equals(hex(digest.digest()))) {
+                if (!verified(temp, manifest, allowed, deadline)) {
+                    temp.delete();
                     throw new IOException("Ratings pack checksum mismatch");
                 }
-                check(allowed, deadline);
-                try (FileInputStream input = new FileInputStream(temp)) {
-                    current = ratings.installDownloaded(input, imported, manifest.date, allowed);
-                }
-                downloaded = true;
-            } finally {
-                temp.delete();
             }
+            check(allowed, deadline);
+            try (FileInputStream input = new FileInputStream(temp)) {
+                current = ratings.installDownloaded(input, imported, manifest.date, manifest.sha256, allowed);
+            }
+            downloaded = true;
+            temp.delete();
         }
         long matched = 0;
         Set<String> seen = new HashSet<>();
         for (SourceRegistry.Source source : SourceRegistry.get(context).all()) {
-            if (!allowed.getAsBoolean() || Thread.currentThread().isInterrupted()) break;
+            if (!allowed.getAsBoolean() || Thread.currentThread().isInterrupted()) {
+                RatingsPackJobService.catalogChanged(context);
+                break;
+            }
             if (source.opds()) continue;
             String key = CatalogStores.indexedKey(context, source);
             if (key == null || !seen.add(key)) continue;
             try {
-                matched += ratings.applyTo(CatalogStores.open(context, key), key, allowed, n -> {}).matched;
+                OpenLibraryRatings.Projection result = ratings.applyTo(CatalogStores.open(context, key), key, allowed, n -> {});
+                matched += result.matched;
+                if (result.matched > 0) BackgroundRatings.scoresChanged();
+                if (!result.completed) RatingsPackJobService.catalogChanged(context);
             } catch (InterruptedIOException interrupted) {
+                RatingsPackJobService.catalogChanged(context);
                 break;
             } catch (IOException | RuntimeException ignored) {
                 Log.w("RatingsPackDownload", "Local catalog could not be updated");
             }
         }
-        if (matched > 0) BackgroundRatings.scoresChanged();
         return new Result(current, downloaded, matched);
+    }
+
+    private static boolean verified(File file, Manifest manifest, BooleanSupplier allowed, long deadline)
+            throws IOException {
+        if (!file.isFile() || file.length() != manifest.bytes) return false;
+        MessageDigest checksum = digest();
+        try (InputStream input = new FileInputStream(file)) {
+            byte[] buffer = new byte[65536];
+            for (int n; (n = input.read(buffer)) != -1;) {
+                check(allowed, deadline);
+                checksum.update(buffer, 0, n);
+            }
+        }
+        return manifest.sha256.equals(hex(checksum.digest()));
     }
 
     private interface Bytes {
