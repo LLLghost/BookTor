@@ -9,12 +9,12 @@
     <string name="ol_import_progress">Rated works imported · %1$s</string>
     <string name="ol_matching">Matching books in source · %1$s</string>
     <string name="ol_pack_invalid">Invalid or unsupported Booktor ratings pack. Choose a .jsonl.gz pack made for Booktor.</string>
-    <string name="ol_done">Ratings snapshot %1$s · matched catalog entries: %2$s</string>
-    <string name="ol_download_description">Booktor can download the ratings pack directly. An automatic download uses unmetered Wi-Fi only. The current pack is about 20 MB.</string>
+    <string name="ol_done">Open Library · %1$s\nMatches across all languages: %2$s\nFantLab ratings are retrieved separately.</string>
+    <string name="ol_download_description">The Open Library pack (about 20 MB) covers few Russian titles. For these, enable Automatic rating updates in Settings.</string>
     <string name="ol_auto_wifi">Update automatically on unmetered Wi-Fi</string>
     <string name="ol_download">Download now</string>
     <string name="ol_checking_update">Checking for a ratings update…</string>
     <string name="ol_downloading_pack">Downloading ratings · %1$s MiB</string>
     <string name="ol_download_failed">Could not download or verify the ratings pack. Your previous pack is unchanged.</string>
-    <string name="ol_pack_up_to_date">Ratings are up to date · %1$s</string>
+    <string name="ol_pack_up_to_date">Open Library pack already installed · %1$s</string>
 </resources>

@@ -825,6 +825,37 @@ public final class CatalogDb extends SQLiteOpenHelper {
         return readRankedRows(request.sql, request.args, limit, 0);
     }
 
+    // Keep the order independent of ratings so a saved bibliography cursor survives new scores.
+    Map<String, Integer> prolificAuthors(String sourceKey) {
+        Map<String, Integer> result = new LinkedHashMap<>();
+        try (Cursor rows = getReadableDatabase().rawQuery(
+                "SELECT author_sort, count(DISTINCT title_key) AS titles FROM books WHERE "
+                + SOURCE_MATCH + " AND author_sort GLOB '[а-я]*'"
+                + " GROUP BY author_sort HAVING titles >= 8 ORDER BY titles DESC, author_sort LIMIT 3000",
+                new String[]{sourceKey})) {
+            while (rows.moveToNext()) result.put(rows.getString(0), rows.getInt(1));
+        }
+        return result;
+    }
+
+    List<RankedRow> bibliographyPage(String sourceKey, String author, int offset) {
+        StringBuilder sql = new StringBuilder("SELECT ").append(RANKED_COLUMNS)
+                .append(" FROM books b WHERE b.author_sort = ? AND ").append(SOURCE_MATCH)
+                .append(" ORDER BY b.title_key, b.id");
+        List<String> args = new ArrayList<>();
+        args.add(author);
+        args.add(sourceKey);
+        return readRankedRows(sql, args, MAX_PAGE_SIZE, offset);
+    }
+
+    long ratedRussianCount(String sourceKey) {
+        try (Cursor rows = getReadableDatabase().rawQuery(
+                "SELECT count(*) FROM books INDEXED BY books_by_rating WHERE rating_score >= 0"
+                + " AND language_key = 'ru' AND " + SOURCE_MATCH, new String[]{sourceKey})) {
+            return rows.moveToFirst() ? rows.getLong(0) : 0;
+        }
+    }
+
     // The title index covers this query. Only materialize books for titles in the snapshot.
     Map<String, Long> ratingTitles(String sourceKey, String after) {
         Map<String, Long> result = new LinkedHashMap<>();

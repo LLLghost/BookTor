@@ -222,6 +222,6 @@
     <string name="main_online_list_ratings">Look up ratings online when sorting by rating</string>
     <string name="main_ratings_offline">Offline · Retry</string>
     <string name="main_ratings_retry">Found %1$d · Retry lookup</string>
-    <string name="main_ratings_coverage">Rated entries: %1$s of %2$s</string>
-    <string name="main_ratings_background_detail">After indexing, BookTor checks all libraries regardless of filters. It may send the title, author and ISBN to FantLab and Open Library. Android may pause the job. The Open Library pack updates separately under Book ratings.</string>
+    <string name="main_ratings_coverage">Rated entries: %1$s of %2$s\nOf those, in Russian: %3$s</string>
+    <string name="main_ratings_background_detail">FantLab supplies ratings for many books by one author at a time. Individual lookups continue across all libraries. Requests to FantLab and Open Library may include author, title and ISBN. Android can pause updates.</string>
 </resources>

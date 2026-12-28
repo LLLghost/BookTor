@@ -224,6 +224,6 @@
     <string name="main_online_list_ratings">Оценки в сети при сортировке «По оценке»</string>
     <string name="main_ratings_offline">Нет сети · Повторить</string>
     <string name="main_ratings_retry">Найдено %1$d · Повторить поиск</string>
-    <string name="main_ratings_coverage">Записей с оценкой: %1$s из %2$s</string>
-    <string name="main_ratings_background_detail">После индексации BookTor проверяет книги во всех библиотеках, независимо от фильтров. Для поиска на ФантЛабе и в Open Library могут передаваться название, автор и ISBN. Android может приостанавливать проверку. Пакет Open Library обновляется отдельно в разделе «Оценки книг».</string>
+    <string name="main_ratings_coverage">Записей с оценкой: %1$s из %2$s\nИз них на русском: %3$s</string>
+    <string name="main_ratings_background_detail">ФантЛаб присылает оценки сразу для многих книг одного автора. Поиск по отдельным книгам продолжается во всех библиотеках. В запросах к ФантЛабу и Open Library могут передаваться автор, название и ISBN. Android может приостанавливать проверку.</string>
 </resources>

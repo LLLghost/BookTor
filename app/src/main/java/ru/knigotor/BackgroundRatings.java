@@ -162,12 +162,18 @@ final class BackgroundRatings {
         if (sources.isEmpty()) return false;
         long deadline = android.os.SystemClock.elapsedRealtime() + TimeUnit.MINUTES.toMillis(4);
         SharedPreferences progress = preferences(context);
+        // Leave part of each window for titles without a usable author bibliography.
+        long until = android.os.SystemClock.elapsedRealtime() + TimeUnit.SECONDS.toMillis(110);
+        boolean moreAuthors = FantlabBibliographies.run(sources,
+                context.getSharedPreferences("ratings-bibliographies", Context.MODE_PRIVATE),
+                author -> RatingsProvider.bibliography(author, connection),
+                () -> allowed.getAsBoolean() && android.os.SystemClock.elapsedRealtime() < until, 32);
         try (RatingQueue queue = new RatingQueue(BookDetailsStore.get(context), connection)) {
             for (int window = 0; window < 8 && allowed.getAsBoolean(); window++) {
                 if (android.os.SystemClock.elapsedRealtime() >= deadline) return true;
                 boolean more = runWindow(sources, progress, window == 0 ? priority : null, queue,
                         () -> allowed.getAsBoolean() && android.os.SystemClock.elapsedRealtime() < deadline);
-                if (!more) return false;
+                if (!more) return moreAuthors && allowed.getAsBoolean();
             }
             return allowed.getAsBoolean();
         }

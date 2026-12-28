@@ -1542,12 +1542,13 @@ public final class MainActivity extends Activity {
         if (isDestroyed() || !label.isAttachedToWindow()) return;
         List<CatalogSearch.Source> sources = allSearchSources();
         workers.details.execute(() -> {
-            long rated = 0, total = 0;
+            long rated = 0, total = 0, russian = 0;
             for (CatalogSearch.Source source : sources) {
                 rated += source.database.ratedCount(source.sourceKey);
+                russian += source.database.ratedRussianCount(source.sourceKey);
                 total += source.database.count(source.sourceKey);
             }
-            String counts = text(R.string.main_ratings_coverage, number(rated), number(total));
+            String counts = text(R.string.main_ratings_coverage, number(rated), number(total), number(russian));
             long importing = RatingsPackJobService.importing;
             post(() -> {
                 if (!label.isAttachedToWindow()) return;

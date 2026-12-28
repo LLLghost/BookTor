@@ -276,6 +276,10 @@ final class RatingsProvider {
             }
         }
         if (!search.matchesAuthors(names) && !search.matchesAuthors(originals)) throw FANTLAB.invalidResponse();
+        return workRating(work, workId);
+    }
+
+    static Result workRating(JSONObject work, long workId) throws IOException {
         JSONObject rating = work.optJSONObject("rating");
         long votes = work.optLong("val_voters", rating == null ? 0 : rating.optLong("voters", 0));
         if (votes <= 0) return null;
@@ -287,6 +291,19 @@ final class RatingsProvider {
 
     private static Result fantlabResult(double score, long votes, long id) {
         return new Result(score, votes, FANTLAB.name, "https://fantlab.ru/work" + id);
+    }
+
+    static Map<String, Result> bibliography(String author, Connection opener) throws IOException {
+        long deadline = System.nanoTime() + LOOKUP_TIMEOUT;
+        Object list = FANTLAB.get("https://api.fantlab.ru/search-autors?onlymatches=1&page=1&q="
+                + encode(author), deadline, opener);
+        if (!(list instanceof JSONArray)) throw FANTLAB.invalidResponse();
+        long id = FantlabBibliographies.authorId(author, (JSONArray) list);
+        if (id == 0) return Collections.emptyMap();
+        Object data = FANTLAB.get("https://api.fantlab.ru/autor/" + id + "?biblio_blocks=1",
+                deadline, opener, 4 * MAX_RESPONSE_BYTES);
+        if (!(data instanceof JSONObject)) throw FANTLAB.invalidResponse();
+        return FantlabBibliographies.works(author, id, (JSONObject) data);
     }
 
     private static Result findOpenLibrary(Search search, long deadline, Connection opener) throws IOException {
@@ -505,6 +522,10 @@ final class RatingsProvider {
         }
 
         Object get(String location, long deadline, Connection opener) throws IOException {
+            return get(location, deadline, opener, MAX_RESPONSE_BYTES);
+        }
+
+        Object get(String location, long deadline, Connection opener, int limit) throws IOException {
             awaitRequestSlot(deadline);
             URL address = URI.create(location).toURL();
             HttpURLConnection connection = (HttpURLConnection) (opener == null
@@ -517,7 +538,7 @@ final class RatingsProvider {
             try {
                 int status = connection.getResponseCode();
                 checkInterrupted();
-                if (status == HttpURLConnection.HTTP_OK) return readJson(connection, deadline);
+                if (status == HttpURLConnection.HTTP_OK) return readJson(connection, deadline, limit);
                 if (status == 429 || status == 503) {
                     postpone(delayMillis(connection.getHeaderField("Retry-After"), status == 429 ? 60000 : 1500));
                 }
@@ -529,7 +550,7 @@ final class RatingsProvider {
             }
         }
 
-        private Object readJson(HttpURLConnection connection, long deadline) throws IOException {
+        private Object readJson(HttpURLConnection connection, long deadline, int limit) throws IOException {
             try (InputStream input = connection.getInputStream();
                  ByteArrayOutputStream body = new ByteArrayOutputStream()) {
                 byte[] buffer = new byte[8192];
@@ -538,7 +559,7 @@ final class RatingsProvider {
                     timeout(deadline, 4000);
                     int count = input.read(buffer);
                     if (count == -1) break;
-                    if (body.size() > MAX_RESPONSE_BYTES - count) throw invalidResponse();
+                    if (body.size() > limit - count) throw invalidResponse();
                     body.write(buffer, 0, count);
                 }
                 return new JSONTokener(new String(body.toByteArray(), StandardCharsets.UTF_8)).nextValue();
