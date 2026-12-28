@@ -60,9 +60,43 @@ public class EmbeddedCoverTest {
             write(zip, "META-INF/container.xml", "<container><rootfiles><rootfile full-path='OPS/package.opf'/>"
                     + "</rootfiles></container>");
         }
-        byte[] image = EmbeddedCover.epub(new ByteArrayInputStream(bytes.toByteArray()), cache.getRoot());
+        byte[] archive = bytes.toByteArray();
+        byte[] image = EmbeddedCover.epub(new ByteArrayInputStream(archive), cache.getRoot());
+        assertArrayEquals(image, EmbeddedCover.epub((offset, dst, start, length) ->
+                System.arraycopy(archive, (int) offset, dst, start, length), archive.length));
         assertEquals(0, cache.getRoot().list().length);
         return image;
+    }
+
+    @Test public void skipsUnrelatedChaptersAndStopsAtTheImage() throws Exception {
+        ByteArrayOutputStream data = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(data)) {
+            write(zip, "META-INF/container.xml", "<container><rootfile full-path='book.opf'/></container>");
+            write(zip, "book.opf", "<package><item properties='cover-image' media-type='image/png'"
+                    + " href='front.png' id='cover'/></package>");
+            write(zip, "front.png", "art");
+            zip.putNextEntry(new ZipEntry("large.bin"));
+            byte[] noise = new byte[1024 * 1024];
+            new java.util.Random(37).nextBytes(noise);
+            zip.write(noise);
+            zip.closeEntry();
+        }
+        byte[] archive = data.toByteArray();
+        byte[] expected = "art".getBytes(StandardCharsets.UTF_8);
+        assertArrayEquals(expected, EmbeddedCover.epub((offset, dst, start, length) -> {
+            assertTrue(offset + length < 65536 || offset > archive.length - 65536);
+            System.arraycopy(archive, (int) offset, dst, start, length);
+        }, archive.length));
+        ByteArrayInputStream input = new ByteArrayInputStream(archive);
+        assertArrayEquals(expected, EmbeddedCover.streamingEpub(input));
+        assertTrue(input.available() > 900000);
+    }
+
+    @Test public void fb2StopsAfterCoverWithoutConsumingTheRestOfTheBook() throws Exception {
+        ByteArrayInputStream tail = new ByteArrayInputStream(new byte[1024 * 1024]);
+        assertArrayEquals(new byte[]{1, 2, 3}, EmbeddedCover.fb2(
+                new java.io.SequenceInputStream(fb2("#front", "AQID"), tail)));
+        assertTrue(tail.available() > 900000);
     }
 
     @Test public void epub2And3ResolveRelativeLinksAndCleanUp() throws Exception {

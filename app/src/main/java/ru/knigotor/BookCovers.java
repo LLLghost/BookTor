@@ -8,6 +8,7 @@ import ru.knigotor.core.SeriesOrder;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.net.ConnectivityManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -61,6 +62,10 @@ final class BookCovers {
         void loaded(Bitmap cover);
     }
 
+    interface PieceReader {
+        byte[] read(Inpx.Book book, boolean online) throws IOException;
+    }
+
     static final class Request {
         private volatile boolean cancelled;
         private FutureTask<Void> task;
@@ -108,6 +113,10 @@ final class BookCovers {
         Request load(Inpx.Book book, Callback callback) {
             return loadBook(book, null, this, callback);
         }
+
+        Request load(String source, Inpx.Book book, Callback callback) {
+            return requestBook(book, null, this, true, source, null, callback);
+        }
     }
 
     // Different catalog spellings of a confirmed omnibus share artwork. Keep the
@@ -119,15 +128,27 @@ final class BookCovers {
     }
 
     Request loadBook(Inpx.Book book, String isbn, Discovery previews, Callback callback) {
-        return requestBook(book, isbn, previews, true, callback);
+        return requestBook(book, isbn, previews, true, null, null, callback);
     }
 
     Request cachedBook(Inpx.Book book, Callback callback) {
-        return requestBook(book, null, null, false, callback);
+        return cachedBook(null, book, callback);
+    }
+
+    Request cachedBook(String source, Inpx.Book book, Callback callback) {
+        return requestBook(book, null, null, false, source, null, callback);
+    }
+
+    Request loadCard(String source, Inpx.Book book, String isbn, PieceReader reader, Callback callback) {
+        return requestBook(book, isbn, null, true, source, reader, callback);
+    }
+
+    Request seriesBook(String source, Inpx.Book book, String isbn, Discovery previews, Callback callback) {
+        return requestBook(book, isbn, previews, true, source, null, callback);
     }
 
     private Request requestBook(Inpx.Book book, String isbn, Discovery previews, boolean allowNetwork,
-                                Callback callback) {
+                                String source, PieceReader reader, Callback callback) {
         Request request = new Request();
         // Alias expansion, normalization and cache keys can be expensive during a list rebind.
         request.runOn(cacheWorker, () -> {
@@ -138,7 +159,24 @@ final class BookCovers {
                     hints == null ? Collections.emptyList() : hints.titles,
                     hints == null ? Collections.emptyList() : hints.authors,
                     hints == null ? "" : hints.fantlabUrl, editionId(edition));
-            load(request, query, allowNetwork, previews, callback, title.equals(book.title) ? null : book.title);
+            String original = title.equals(book.title) ? null : book.title;
+            String extension = BookMedia.extension(book.file);
+            if (source == null || (!extension.equals("fb2") && !extension.equals("epub"))) {
+                load(request, query, allowNetwork, previews, callback, original);
+                return;
+            }
+            String key = digest("piece-cover-v1\n" + source + "\n" + CatalogDb.ratingKey(book)
+                    + "\n" + book.size + "\n" + query.workKey());
+            afterSavedFile(request, query, original, callback, () -> {
+                Bitmap artwork = cached(key);
+                if (artwork != null) {
+                    reply(request, callback, artwork);
+                } else if (reader == null || missing(key)) {
+                    loadCachedOrOnline(request, query, allowNetwork, previews, callback, original);
+                } else {
+                    readPieces(request, query, original, key, book, reader, false, callback);
+                }
+            });
         });
         return request;
     }
@@ -177,6 +215,7 @@ final class BookCovers {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ThreadPoolExecutor cacheWorker = worker("cover-cache");
     private final ThreadPoolExecutor fileWorker = worker("cover-file");
+    private final ThreadPoolExecutor pieceWorker = worker("cover-pieces");
     // Updated only on cacheWorker. Avoid reparsing the shelf for each visible row.
     private final Map<String, ShelfFiles.Item> savedBooks = new LinkedHashMap<>();
     private long shelfRevision = -1;
@@ -208,6 +247,21 @@ final class BookCovers {
 
     static void setEnabled(Context context, boolean enabled) {
         context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit().putBoolean(ONLINE, enabled).apply();
+    }
+
+    static boolean pieceDownloads(Context context) {
+        return context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).getBoolean("piece-downloads", true);
+    }
+
+    static void setPieceDownloads(Context context, boolean enabled) {
+        context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
+                .putBoolean("piece-downloads", enabled).apply();
+    }
+
+    boolean canDownloadPieces() {
+        if (!enabled(app) || !pieceDownloads(app)) return false;
+        ConnectivityManager manager = app.getSystemService(ConnectivityManager.class);
+        return manager != null && RatingsPackJobService.safeWifi(manager.getNetworkCapabilities(manager.getActiveNetwork()));
     }
 
     private BookCovers(Context context) {
@@ -301,11 +355,54 @@ final class BookCovers {
 
     private void load(Request request, Query query, boolean allowNetwork, Discovery discovery,
                       Callback callback, String originalTitle) {
+        afterSavedFile(request, query, originalTitle, callback,
+                () -> loadCachedOrOnline(request, query, allowNetwork, discovery, callback, originalTitle));
+    }
+
+    private void afterSavedFile(Request request, Query query, String originalTitle, Callback callback,
+                                Runnable fallback) {
         ShelfFiles.Item saved = savedBook(query.workKey());
         if (saved == null && originalTitle != null) saved = savedBook(query.workKey(normalize(originalTitle)));
-        Runnable fallback = () -> loadCachedOrOnline(request, query, allowNetwork, discovery, callback, originalTitle);
         if (saved == null) fallback.run();
         else loadFile(request, saved, callback, fallback);
+    }
+
+    // Only the foreground card supplies a reader. Check existing pieces before external
+    // providers, and spend a torrent read budget only if no provider has an image.
+    private void readPieces(Request request, Query query, String original, String key, Inpx.Book book,
+                            PieceReader reader, boolean online, Callback callback) {
+        request.runOn(pieceWorker, () -> {
+            boolean unavailable = false;
+            try {
+                checkInterrupted();
+                if (online && !canDownloadPieces()) {
+                    reply(request, callback, null);
+                    return;
+                }
+                byte[] bytes = reader.read(book, online);
+                checkInterrupted();
+                Bitmap image = decode(bytes);
+                if (image != null) {
+                    remember(key, image, bytes);
+                    reply(request, callback, image);
+                    return;
+                }
+                // A successfully parsed book with no usable cover differs from a missing piece.
+                writeCache(key + MISSING_SUFFIX, new byte[0]);
+            } catch (IOException | RuntimeException error) {
+                if (request.cancelled || Thread.currentThread().isInterrupted()) return;
+                unavailable = true;
+            }
+            if (online) {
+                reply(request, callback, null);
+                return;
+            }
+            boolean retry = unavailable;
+            request.runOn(cacheWorker, () -> loadCachedOrOnline(request, query, true, null, image -> {
+                if (image != null || !retry || !canDownloadPieces()) callback.loaded(image);
+                else readPieces(request, query, original, key, book, reader, true, callback);
+            }, original));
+        });
     }
 
     private void loadCachedOrOnline(Request request, Query query, boolean allowNetwork, Discovery discovery,

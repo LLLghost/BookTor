@@ -240,10 +240,16 @@ final class BookCardDialog {
     private final Runnable refreshMetadata;
     private Screen active;
     private SeriesChoices seriesChoices;
-    private Runnable coverChanged = () -> {};
+    interface CoverLoader {
+        BookCovers.Request load(Book book, String isbn, BookCovers.Callback callback);
+    }
 
-    void setCoverChanged(Runnable changed) {
-        coverChanged = changed;
+    private String coverSource;
+    private CoverLoader coverLoader;
+
+    void setCoverSource(String source, CoverLoader loader) {
+        coverSource = source;
+        coverLoader = loader;
     }
 
     BookCardDialog(Activity activity, Appearance appearance, SeriesLookup seriesLookup,
@@ -803,11 +809,12 @@ final class BookCardDialog {
             if (coverRequest != null) coverRequest.cancel();
             cover.setImageDrawable(new BookJacket(title, book.author));
             int request = ++coverGeneration;
-            coverRequest = BookCovers.get(activity).loadBook(book, isbn, null, bitmap -> {
+            BookCovers.Callback loaded = bitmap -> {
                 if (active != this || request != coverGeneration || bitmap == null) return;
                 cover.setImageBitmap(bitmap);
-                coverChanged.run();
-            });
+            };
+            coverRequest = coverLoader == null ? BookCovers.get(activity).loadBook(book, isbn, null, loaded)
+                    : coverLoader.load(book, isbn, loaded);
         }
 
         private void chooseAuthor() {
@@ -1351,7 +1358,7 @@ final class BookCardDialog {
                 }
                 cover.setImageDrawable(new BookJacket(book.title, book.author));
                 stack.addView(cover, art);
-                BookCovers.Request request = BookCovers.get(activity).loadBook(book,
+                BookCovers.Request request = BookCovers.get(activity).seriesBook(coverSource, book,
                         anchor.book.sameBook(book) ? anchor.choices.isbn : "", previews, bitmap -> {
                             if (active == this && bitmap != null) cover.setImageBitmap(bitmap);
                         });
@@ -1544,7 +1551,7 @@ final class BookCardDialog {
                 cell.cancel();
                 cell.cover.setImageDrawable(new BookJacket(group.title, book.author));
                 int token = ++cell.generation;
-                cell.request = BookCovers.get(activity).loadBook(book,
+                cell.request = BookCovers.get(activity).seriesBook(coverSource, book,
                         anchor.book.sameBook(book) ? anchor.choices.isbn : "", previews, bitmap -> {
                     if (active == BookSeriesScreen.this && cell.generation == token && bitmap != null) {
                         cell.cover.setImageBitmap(bitmap);

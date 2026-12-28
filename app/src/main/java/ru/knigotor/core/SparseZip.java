@@ -57,9 +57,18 @@ public final class SparseZip {
      */
     public static InputStream openEntry(Range source, long archiveSize, String entryName)
             throws IOException {
+        return openEntry(source, archiveSize, entryName, false);
+    }
+
+    // EPUB references are exact paths. Do not substitute an image with the same basename.
+    static InputStream openEntry(Range source, long archiveSize, String entryName, boolean exact)
+            throws IOException {
         if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
         Directory directory = readDirectory(source, archiveSize);
-        Entry entry = findEntry(source, directory, entryName.replace('\\', '/'));
+        if (exact && (directory.entries > 8192 || directory.size > 4 * 1024 * 1024)) {
+            throw new IOException("EPUB directory too large");
+        }
+        Entry entry = findEntry(source, directory, exact, entryName.replace('\\', '/'));
         if (entry == null) {
             throw new EntryNotFoundException(entryName);
         }
@@ -165,7 +174,7 @@ public final class SparseZip {
         return new Directory(u64(record, 48), u64(record, 40), entries, recordOffset);
     }
 
-    private static Entry findEntry(Range source, Directory directory, String wanted)
+    private static Entry findEntry(Range source, Directory directory, boolean exact, String wanted)
             throws IOException {
         if (wanted.isEmpty() || wanted.endsWith("/")) {
             throw new IOException("Некорректное имя книги в каталоге.");
@@ -187,7 +196,7 @@ public final class SparseZip {
             reader.read(nameBytes);
             Charset charset = (flags & (1 << 11)) != 0 ? StandardCharsets.UTF_8 : ZIP_LEGACY_CHARSET;
             String name = new String(nameBytes, charset).replace('\\', '/');
-            int rank = matchRank(name, wanted);
+            int rank = exact ? (name.equals(wanted) ? 3 : 0) : matchRank(name, wanted);
             if (rank == 3 || rank > fallbackRank) {
                 Entry entry = readEntry(reader, header, extraLength);
                 if (rank == 3) {

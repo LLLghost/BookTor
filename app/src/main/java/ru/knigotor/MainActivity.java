@@ -203,7 +203,7 @@ public final class MainActivity extends Activity {
     private int listRatingGeneration;
     private boolean ratingPassPending = true;
     private boolean catalogScrolling;
-    private boolean catalogStarted;
+    private volatile boolean catalogStarted;
     private final Runnable autoRatings = () -> loadRatings(false);
     private LinearLayout browseActions;
     private HorizontalScrollView filterStrip;
@@ -1174,8 +1174,8 @@ public final class MainActivity extends Activity {
             if (bitmap != null) cover.setImageBitmap(bitmap);
         };
         BookCovers.Request request = online == null
-                ? BookCovers.get(this).cachedBook(hit.book, loaded)
-                : online.load(hit.book, loaded);
+                ? BookCovers.get(this).cachedBook(hit.sourceKey, hit.book, loaded)
+                : online.load(hit.sourceKey, hit.book, loaded);
         discoveryCovers.add(request);
         return cover;
     }
@@ -1415,13 +1415,30 @@ public final class MainActivity extends Activity {
     }
 
     private void showCoversSetting() {
-        new AlertDialog.Builder(this).setTitle(text(R.string.main_online_covers))
-                .setSingleChoiceItems(new String[]{text(R.string.main_load_on_discover_and_in_book_details), text(R.string.main_use_cached_covers)},
-                        BookCovers.enabled(this) ? 0 : 1, (dialog, choice) -> {
-                            BookCovers.setEnabled(this, choice == 0);
-                            dialog.dismiss();
-                            if (auxiliaryPage == PAGE_SETTINGS) renderAuxiliary();
-                        }).setNegativeButton(text(R.string.main_close), null).show();
+        LinearLayout options = vertical();
+        options.setPadding(dp(22), dp(10), dp(22), dp(6));
+        CheckBox online = new CheckBox(this);
+        online.setText(R.string.main_load_on_discover_and_in_book_details);
+        online.setChecked(BookCovers.enabled(this));
+        online.setMinHeight(dp(48));
+        options.addView(online);
+        CheckBox pieces = new CheckBox(this);
+        pieces.setText(R.string.main_cover_pieces);
+        pieces.setChecked(BookCovers.pieceDownloads(this));
+        pieces.setEnabled(online.isChecked());
+        pieces.setMinHeight(dp(48));
+        addTop(options, pieces, 10);
+        online.setOnCheckedChangeListener((button, checked) -> pieces.setEnabled(checked));
+        addTop(options, label(text(R.string.main_cover_pieces_detail), 13, appearance.muted, false), 8);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(options);
+        new AlertDialog.Builder(this).setTitle(R.string.main_online_covers)
+                .setView(scroll).setNegativeButton(R.string.main_cancel, null)
+                .setPositiveButton(R.string.main_save, (dialog, choice) -> {
+                    BookCovers.setEnabled(this, online.isChecked());
+                    BookCovers.setPieceDownloads(this, pieces.isChecked());
+                    if (auxiliaryPage == PAGE_SETTINGS) renderAuxiliary();
+                }).show();
     }
 
     private void showOfflineRatingSetting() {
@@ -2313,6 +2330,17 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private void updateCatalogCover(String source, Inpx.Book book, android.graphics.Bitmap image) {
+        for (int i = 0; i < list.getChildCount(); i++) {
+            BookRow row = (BookRow) list.getChildAt(i).getTag();
+            CatalogSearch.Hit hit = bookHits.get(row.shown);
+            if (hit == null || !source.equals(hit.sourceKey) || !book.sameBook(hit.book)) continue;
+            if (row.request != null) row.request.cancel();
+            row.request = null;
+            row.cover.setImageBitmap(image);
+        }
+    }
+
     private void chooseDownload(Inpx.Book book) {
         chooseDownload(bookHits.get(book));
     }
@@ -2354,8 +2382,21 @@ public final class MainActivity extends Activity {
                             (book, fetch, result) -> requestBookRating(key, book, fetch, result), this::showAuthor, this::showGenre,
                             (book, format) -> download(seriesSource.sourceId, book, format), needsMetadata,
                             () -> chooseLibraryIndexForSource(seriesSource.sourceId));
-                    bookCard.setCoverChanged(() -> {
-                        if (tab == TAB_CATALOG) adapter.notifyDataSetChanged();
+                    bookCard.setCoverSource(key, (book, isbn, loaded) -> {
+                        // The series anchor may be an FB2 from another library. Prefer the actual
+                        // catalog edition for the opening card, then follow the series source.
+                        boolean original = book == anchorBook && (BookMedia.convertible(hit.book)
+                                || BookMedia.extension(hit.book.file).equals("epub"));
+                        Inpx.Book edition = original ? hit.book : book;
+                        CatalogSearch.Source source = original ? hit.source : seriesSource;
+                        BookCovers covers = BookCovers.get(this);
+                        return covers.loadCard(source.sourceKey, edition, isbn,
+                                (item, online) -> transfers.readCover(source.sourceId, item, online,
+                                        () -> catalogStarted && covers.canDownloadPieces()),
+                                bitmap -> {
+                                    loaded.loaded(bitmap);
+                                    if (bitmap != null) updateCatalogCover(source.sourceKey, edition, bitmap);
+                                });
                     });
                     bookCard.setSeriesChoices((book, callback) -> loadSeriesChoices(connected, seriesSource, book, callback));
                     bookCard.show(anchorBook, options);
@@ -3598,7 +3639,7 @@ public final class MainActivity extends Activity {
                 rowViews.cancel();
                 rowViews.shown = book;
                 rowViews.cover.setImageDrawable(new BookJacket(displayTitle, book.author));
-                rowViews.request = catalogPreviews.load(book, bitmap -> {
+                rowViews.request = catalogPreviews.load(hit == null ? null : hit.sourceKey, book, bitmap -> {
                     if (rowViews.shown == book && bitmap != null) rowViews.cover.setImageBitmap(bitmap);
                 });
             }

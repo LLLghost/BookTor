@@ -2,6 +2,7 @@ package ru.knigotor;
 
 import android.util.Log;
 
+import ru.knigotor.core.EmbeddedCover;
 import ru.knigotor.core.Fb2Metadata;
 import ru.knigotor.core.Inpx;
 import ru.knigotor.core.SeriesOrder;
@@ -20,6 +21,7 @@ import java.nio.file.Files;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 
 import static ru.knigotor.UiLanguage.text;
@@ -133,18 +135,50 @@ final class BookTransfers {
 
     Fb2Metadata readBookMetadata(TorrentLibrary opened, Inpx.Book book, boolean allowNetwork,
                                          TorrentRanges.ReadBudget budget) throws IOException {
+        return readPreview(opened, book, allowNetwork, budget, null, (input, direct) -> Fb2Metadata.read(input));
+    }
+
+    byte[] readCover(String sourceId, Inpx.Book book, boolean online, BooleanSupplier permitted) throws IOException {
+        boolean epub = "epub".equals(BookMedia.extension(book.file));
+        if (!epub && !BookMedia.convertible(book)) return null;
+        TorrentRanges.ReadBudget budget = online
+                ? new TorrentRanges.ReadBudget(64L * 1024 * 1024, 15_000, 6_000)
+                : new TorrentRanges.ReadBudget(0, 3_000, 3_000);
+        return readPreview(openDownloadSource(sourceId), book, online, budget, permitted, (input, direct) -> {
+            if (!epub) return EmbeddedCover.fb2(input);
+            if (direct != null) return EmbeddedCover.epub(direct, book.size);
+            return EmbeddedCover.streamingEpub(input);
+        });
+    }
+
+    private interface Preview<T> {
+        T read(InputStream input, SparseZip.Range direct) throws IOException;
+    }
+
+    private <T> T readPreview(TorrentLibrary opened, Inpx.Book book, boolean allowNetwork,
+                              TorrentRanges.ReadBudget budget, BooleanSupplier permitted, Preview<T> preview)
+            throws IOException {
         File staging = newOperationDirectory();
         try {
             File scratch = new File(staging, "engine");
             makeDirectory(scratch);
             File pieces = new File(cache, "pieces");
-            TorrentLibrary.Ranges opener = part -> new TorrentRanges(part.file, part.meta, pieces,
-                    scratch, null, allowNetwork, null, budget);
+            TorrentLibrary.Ranges opener = part -> {
+                budget.check();
+                if (allowNetwork && permitted != null && !permitted.getAsBoolean()) {
+                    throw new java.io.InterruptedIOException();
+                }
+                return new TorrentRanges(part.file, part.meta, pieces, scratch, (piece, bytes, total, peers) -> {
+                    if (allowNetwork && permitted != null && !permitted.getAsBoolean()) {
+                        throw new java.io.InterruptedIOException();
+                    }
+                }, allowNetwork, null, budget);
+            };
             List<TorrentLibrary.Member> direct = opened.direct(book.file, opener);
             if (!direct.isEmpty()) {
                 TorrentLibrary.Member first = direct.get(0);
                 try (TorrentRanges data = opener.open(first.part); InputStream input = first.stream(data)) {
-                    return Fb2Metadata.read(input);
+                    return preview.read(input, first.range(data));
                 }
             }
             // A preview only uses known torrent paths and never resolves a magnet for a book.
@@ -155,15 +189,17 @@ final class BookTransfers {
                 try (TorrentRanges data = opener.open(archive.part)) {
                     if (!rarArchive(archive)) {
                         try (InputStream input = SparseZip.openEntry(archive.range(data), archive.size, book.file)) {
-                            return Fb2Metadata.read(input);
+                            return preview.read(input, null);
                         }
                     }
+                    // RAR extraction would spool the entire book. Never do that for artwork.
+                    if (permitted != null) return null;
                     File original = new File(staging, "annotation.fb2");
                     try (OutputStream output = new FileOutputStream(original)) {
                         extract(archive, data, book.file, new BoundedOutput(output));
                     }
                     try (InputStream input = new FileInputStream(original)) {
-                        return Fb2Metadata.read(input);
+                        return preview.read(input, null);
                     }
                 } catch (SparseRar.EntryNotFoundException | SparseZip.EntryNotFoundException unavailable) {
                     missing = unavailable;

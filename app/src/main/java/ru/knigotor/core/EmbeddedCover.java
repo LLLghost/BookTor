@@ -21,6 +21,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
+import java.util.zip.ZipInputStream;
 
 import javax.xml.parsers.ParserConfigurationException;
 import javax.xml.parsers.SAXParserFactory;
@@ -54,24 +55,67 @@ public final class EmbeddedCover {
             }
             try (ZipFile zip = new ZipFile(local)) {
                 if (zip.size() > 8192) return null;
-                PackageInfo info = new PackageInfo();
-                if (!readXml(zip, "META-INF/container.xml", info) || info.opf == null) return null;
-                String opf = resolve("", info.opf);
-                if (opf == null || !readXml(zip, opf, info)) return null;
-                String image = info.image != null ? info.image : info.images.get(info.coverId);
-                if (image == null) return null;
-                String path = resolve(opf, image);
-                if (path == null) return null;
-                ZipEntry entry = zip.getEntry(path);
-                if (entry == null || entry.isDirectory() || entry.getSize() > MAX_IMAGE) return null;
-                try (InputStream in = zip.getInputStream(entry)) {
-                    ByteArrayOutputStream out = new ByteArrayOutputStream();
-                    copy(in, out, MAX_IMAGE);
-                    return out.toByteArray();
-                }
+                return epub(path -> {
+                    ZipEntry entry = zip.getEntry(path);
+                    return entry == null || entry.isDirectory() ? null : zip.getInputStream(entry);
+                });
             }
         } finally {
             local.delete();
+        }
+    }
+
+    private interface Entries {
+        InputStream open(String path) throws IOException;
+    }
+
+    /** Fetch the directory, container, package and one declared image, skipping chapter data. */
+    public static byte[] epub(SparseZip.Range source, long size) throws IOException {
+        return epub(path -> SparseZip.openEntry(source, size, path, true));
+    }
+
+    private static byte[] epub(Entries entries) throws IOException {
+        PackageInfo info = new PackageInfo();
+        if (!readXml(entries, "META-INF/container.xml", info) || info.opf == null) return null;
+        String opf = resolve("", info.opf);
+        if (opf == null || !readXml(entries, opf, info)) return null;
+        String path = info.imagePath(opf);
+        if (path == null) return null;
+        try (InputStream input = entries.open(path)) {
+            if (input == null) return null;
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            copy(input, out, MAX_IMAGE);
+            return out.toByteArray();
+        }
+    }
+
+    // A compressed EPUB inside another archive cannot be seeked. Scan a bounded prefix
+    // and stop at the image. Out-of-order packages fall back to ordinary cover lookup.
+    public static byte[] streamingEpub(InputStream input) throws IOException {
+        try (ZipInputStream zip = new ZipInputStream(new Limited(input, 16 * 1024 * 1024))) {
+            PackageInfo info = new PackageInfo();
+            String wanted = "META-INF/container.xml";
+            byte[] buffer = new byte[16384];
+            int remaining = 32 * 1024 * 1024;
+            for (int i = 0, stage = 0; i < 8192; i++) {
+                ZipEntry entry = zip.getNextEntry();
+                if (entry == null) return null;
+                if (!entry.getName().equals(wanted)) {
+                    for (int n; (n = zip.read(buffer)) != -1;) {
+                        TorrentRanges.checkInterrupted();
+                        if ((remaining -= n) < 0) return null;
+                    }
+                    continue;
+                }
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                copy(zip, out, stage == 2 ? MAX_IMAGE : MAX_XML);
+                if (stage == 2) return out.toByteArray();
+                parse(new InputSource(new java.io.ByteArrayInputStream(out.toByteArray())), info);
+                if (stage == 0 && info.opf == null) return null;
+                wanted = stage++ == 0 ? resolve("", info.opf) : info.imagePath(wanted);
+                if (wanted == null) return null;
+            }
+            return null;
         }
     }
 
@@ -89,10 +133,9 @@ public final class EmbeddedCover {
         }
     }
 
-    private static boolean readXml(ZipFile zip, String path, PackageInfo handler) throws IOException {
-        ZipEntry entry = zip.getEntry(path);
-        if (entry == null || entry.getSize() > MAX_XML) return false;
-        try (InputStream input = zip.getInputStream(entry)) {
+    private static boolean readXml(Entries entries, String path, PackageInfo handler) throws IOException {
+        try (InputStream input = entries.open(path)) {
+            if (input == null) return false;
             parse(new InputSource(new Limited(input, MAX_XML)), handler);
         }
         return true;
@@ -102,6 +145,11 @@ public final class EmbeddedCover {
         final Map<String, String> images = new HashMap<>();
         String opf, image;
         String coverId = "cover";
+
+        String imagePath(String packagePath) {
+            String href = image != null ? image : images.get(coverId);
+            return href == null ? null : resolve(packagePath, href);
+        }
 
         @Override void start(String name, Attributes attrs) {
             if ("rootfile".equals(name) && opf == null) opf = attrs.getValue("full-path");

@@ -44,6 +44,8 @@
     <string name="main_connected">"Connected: "</string>
     <string name="main_appearance">Appearance</string>
     <string name="main_color_scheme">Color scheme</string>
+    <string name="main_cover_pieces">Look for artwork in the torrent on unmetered Wi-Fi</string>
+    <string name="main_cover_pieces_detail">If artwork is missing, opening a book card may request up to 64 MiB of torrent pieces per attempt. Peers may see your IP address. Saved files and cached artwork also work offline.</string>
     <string name="main_online_covers">Online covers</string>
     <string name="main_on">On</string>
     <string name="main_cached_only">Cached only</string>

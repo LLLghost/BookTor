@@ -56,6 +56,67 @@ public class BookCoversTest {
         assertSame(artwork, await(catalog));
     }
 
+    @Test public void cardReadsCachedPiecesOnceAndOnlyForTheRightEdition() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        BookCovers.setEnabled(context, false);
+        BookCovers covers = BookCovers.get(context);
+        Inpx.Book book = book("Фрагменты");
+        ByteArrayOutputStream data = new ByteArrayOutputStream();
+        Bitmap.createBitmap(72, 93, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, data);
+        java.util.concurrent.atomic.AtomicInteger reads = new java.util.concurrent.atomic.AtomicInteger();
+        BookCovers.PieceReader reader = (candidate, network) -> {
+            assertFalse(network);
+            assertSame(book, candidate);
+            reads.incrementAndGet();
+            return data.toByteArray();
+        };
+        CompletableFuture<Bitmap> card = new CompletableFuture<>();
+        covers.loadCard("first", book, "", reader, card::complete);
+        Bitmap art = await(card);
+        assertEquals(72, art.getWidth());
+        CompletableFuture<Bitmap> catalog = new CompletableFuture<>();
+        covers.catalogPreviews().load("first", book, catalog::complete);
+        assertSame(art, await(catalog));
+        CompletableFuture<Bitmap> second = new CompletableFuture<>();
+        covers.loadCard("first", book, "", reader, second::complete);
+        assertSame(art, await(second));
+        assertEquals(1, reads.get());
+        CompletableFuture<Bitmap> other = new CompletableFuture<>();
+        covers.cachedBook("second", book, other::complete);
+        assertNull(await(other));
+    }
+
+    @Test public void missingOfflinePieceCanBeRetriedAndClosingCardCancelsReader() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        BookCovers.setEnabled(context, false);
+        BookCovers covers = BookCovers.get(context);
+        Inpx.Book book = book("Прерванная загрузка");
+        CompletableFuture<Bitmap> missing = new CompletableFuture<>();
+        covers.loadCard("fixture", book, "", (item, network) -> {
+            assertFalse(network);
+            throw new java.io.IOException("Not cached");
+        }, missing::complete);
+        assertNull(await(missing));
+        java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch interrupted = new java.util.concurrent.CountDownLatch(1);
+        CompletableFuture<Bitmap> reply = new CompletableFuture<>();
+        BookCovers.Request pending = covers.loadCard("fixture", book, "", (item, network) -> {
+            started.countDown();
+            try {
+                Thread.sleep(5000);
+            } catch (InterruptedException stopped) {
+                interrupted.countDown();
+                throw new java.io.InterruptedIOException();
+            }
+            return null;
+        }, reply::complete);
+        assertTrue(started.await(2, TimeUnit.SECONDS));
+        pending.cancel();
+        assertTrue(interrupted.await(2, TimeUnit.SECONDS));
+        shadowOf(Looper.getMainLooper()).idle();
+        assertFalse(reply.isDone());
+    }
+
     @Test public void additionalCatalogsRequireBothAuthorAndTitleAndSafeIds() throws Exception {
         BookCovers.Query query = new BookCovers.Query("The Time Machine", "H. G. Wells", "", "en",
                 Collections.emptyList(), Collections.emptyList(), "", 0);

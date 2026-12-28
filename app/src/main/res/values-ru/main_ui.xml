@@ -44,6 +44,8 @@
     <string name="main_connected">"Подключено: "</string>
     <string name="main_appearance">Оформление</string>
     <string name="main_color_scheme">Цветовая гамма</string>
+    <string name="main_cover_pieces">Искать обложку в раздаче по безлимитному Wi-Fi</string>
+    <string name="main_cover_pieces_detail">Если картинка не нашлась, при открытии карточки BookTor может запросить до 64 МиБ блоков за попытку. Участники раздачи могут видеть ваш IP-адрес. Обложки из файлов и кэша доступны и без сети.</string>
     <string name="main_online_covers">Обложки онлайн</string>
     <string name="main_on">Включены</string>
     <string name="main_cached_only">Только сохранённые</string>
