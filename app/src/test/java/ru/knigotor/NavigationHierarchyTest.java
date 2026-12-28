@@ -1,6 +1,7 @@
 package ru.knigotor;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.Intent;
 import android.os.Looper;
@@ -17,6 +18,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowAlertDialog;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -81,6 +83,27 @@ public class NavigationHierarchyTest {
             }
         }
         return null;
+    }
+
+    @Test public void magnetValidationStaysInlineAndClearsWhenEditing() throws Exception {
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity activity = controller.get();
+            invoke(activity, "askMagnet", new Class<?>[0]);
+            AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+            TextView error = findText(dialog.getWindow().getDecorView(),
+                    UiLanguage.text(R.string.main_paste_a_single_magnet_link));
+            LinearLayout form = (LinearLayout) error.getParent();
+            EditText input = (EditText) form.getChildAt(0);
+            assertEquals(View.GONE, error.getVisibility());
+            input.setText("invalid-link");
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            assertTrue(dialog.isShowing());
+            assertEquals(View.VISIBLE, error.getVisibility());
+            assertNull(input.getError());
+            input.setText("edited");
+            assertEquals(View.GONE, error.getVisibility());
+            dialog.dismiss();
+        }
     }
 
     @Test public void genreTapOpensCatalogAndBackRestoresQuery() throws Exception {

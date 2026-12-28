@@ -173,11 +173,25 @@ public class OfflineCatalogPipelineTest {
         }
     }
 
-    @Test public void preservesSuffixAndShowsEstimatedReadProgress() {
-        UiLanguage.initialize(RuntimeEnvironment.getApplication());
+    @Test public void preservesExtensionsAndHandlesHiddenOriginals() {
         assertEquals("Книга (12).fb2", SavedNames.withExtensionLast("Книга.fb2", "Книга.fb2 (12)"));
         assertEquals("Книга (1).fb2", SavedNames.withExtensionLast("Книга.fb2", "Книга (1).fb2"));
         assertEquals("Книга.txt", SavedNames.withExtensionLast("Книга.fb2", "Книга.txt"));
+        assertEquals("Книга (1).fb2", SavedNames.normalized("Книга.fb2 (1)"));
+        assertEquals("Книга (1).fb2", SavedNames.normalized("Книга (1).fb2"));
+        assertEquals("Книга (2).fb2", SavedNames.unique("Книга.fb2", new java.util.HashSet<>(
+                Arrays.asList("Книга.fb2", "Книга (1).fb2"))));
+        assertEquals("Книга.fb2", SavedNames.unique("Книга.fb2", Collections.emptySet()));
+        assertEquals("Книга (5).fb2", SavedNames.unique("Книга.fb2", Collections.singleton("Книга (4).fb2")));
+        assertEquals("Книга.fb2", SavedNames.unique("Книга.fb2", Collections.singleton("Книга (1).epub")));
+    }
+
+    @Test public void showsEstimatesAfterReadingEnoughData() {
+        UiLanguage.initialize(RuntimeEnvironment.getApplication());
+        String early = AutomaticIndex.importStatus(800, 1, 100, 4000);
+        assertTrue(early, early.endsWith(UiLanguage.text(R.string.index_read_percent, 1)));
+        String minutes = AutomaticIndex.importStatus(800, 25, 100, 40000);
+        assertTrue(minutes, minutes.contains(UiLanguage.text(R.string.index_minutes, 2)));
         String status = AutomaticIndex.importStatus(800, 25, 100, 4000);
         for (String part : Arrays.asList("800", "25%", "200", "12")) assertTrue(status, status.contains(part));
     }

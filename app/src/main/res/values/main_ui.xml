@@ -58,7 +58,6 @@
     <string name="main_preparing_the_catalog">Preparing the catalog</string>
     <string name="main_close">Close</string>
     <string name="main_zip_torrent_file_or_magnet_list">ZIP, torrent file, or magnet list</string>
-    <string name="main_choose_file">Choose file</string>
     <string name="main_magnet_link">Magnet link</string>
     <string name="main_paste_link">Paste link</string>
     <string name="main_opds_catalog">OPDS catalog</string>
@@ -92,7 +91,7 @@
     <string name="main_add_opds_catalog">Add OPDS catalog</string>
     <string name="main_add">Add</string>
     <string name="main_connect">Connect</string>
-    <string name="main_paste_a_single_magnet_link">Paste a single magnet link.</string>
+    <string name="main_paste_a_single_magnet_link">Paste one link starting with magnet:?</string>
     <string name="main_adding_source">Adding source…</string>
     <string name="main_source_added">Source added.</string>
     <string name="main_torrent">"Torrent "</string>
@@ -100,13 +99,13 @@
     <string name="main_fetching_the_file_list_from_peers">Fetching the file list from peers…</string>
     <string name="main_could_not_read_the_torrent_metadata">Could not read the torrent metadata.</string>
     <string name="main_torrent_file_list_received">Torrent file list received.</string>
-    <string name="main_updating_libraries">"Updating libraries · "</string>
+    <string name="main_updating_libraries">Import progress · %1$d of %2$d ready   ›</string>
     <string name="main_sources_with_errors">"Sources with errors · "</string>
     <string name="main_books_by">"Books by "</string>
     <string name="main_books_from_your_sources">Books from your sources</string>
     <string name="main_search_this_author_s_books">Search this author\'s books</string>
-    <string name="main_title_author_or_series">Title, author, or series</string>
-    <string name="main_1_source">1 source</string>
+    <string name="main_title_author_or_series">Book, author, series</string>
+    <string name="main_1_source">Sources •</string>
     <string name="main_choose_sources_all_libraries_selected">Choose sources. All libraries selected.</string>
     <string name="main_choose_sources_selected">"Choose sources. Selected: "</string>
     <string name="main_format_115">"Format: "</string>
@@ -177,7 +176,6 @@
     <string name="main_epub_e_book">EPUB · e-book</string>
     <string name="main_txt_plain_text">TXT · plain text</string>
     <string name="main_reading_fb2">Reading FB2…</string>
-    <string name="main_downloading">" · downloading…"</string>
     <string name="main_saving_fb2">Saving FB2…</string>
     <string name="main_converting_to">"Converting to "</string>
     <string name="main_saved_to_downloads">"Saved to Downloads / Книготор · "</string>
@@ -214,4 +212,11 @@
     <string name="main_part_number">Part %1$d of %2$d · %3$s</string>
     <string name="main_index_queued">Index added to the queue</string>
     <string name="main_pick_file_again">Access to this file was denied. Tap + and select it again in the system file picker.</string>
+    <string name="main_index_active">Indexing in progress</string>
+    <string name="main_archive_hint">Choose a ZIP containing torrents or a list of links</string>
+    <string name="main_original_format">Original</string>
+    <string name="main_converted_format">From FB2</string>
+    <string name="main_duplicate_title">Already on your shelf</string>
+    <string name="main_save_copy">Save a copy</string>
+    <string name="main_transfer_block">Block · %1$s of %2$s</string>
 </resources>

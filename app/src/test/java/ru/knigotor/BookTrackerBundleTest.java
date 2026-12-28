@@ -16,6 +16,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -101,6 +102,20 @@ public class BookTrackerBundleTest {
             assertTrue(owner.hasBookRoute(book));
             assertFalse(other.hasBookRoute(book));
         }
+    }
+
+    @Test public void fullIndexListedFirstStillFollowsPayload() {
+        String index = String.format(Locale.ROOT, "magnet:?xt=urn:btih:%040x&dn=full.inpx", 1);
+        String payload = String.format(Locale.ROOT, "magnet:?xt=urn:btih:%040x&dn=payload", 2);
+        String archive = String.format(Locale.ROOT, "magnet:?xt=urn:btih:%040x&dn=usr-100-200.zip", 3);
+        SourceRegistry.Source source = new SourceRegistry.Source("id", "library", Arrays.asList("base"),
+                Arrays.asList(index, archive, payload), "", "", "");
+        HashSet<String> tried = new HashSet<>();
+        assertEquals(payload, AutomaticIndex.nextIndexMagnet(source, tried));
+        tried.add(payload);
+        assertEquals(index, AutomaticIndex.nextIndexMagnet(source, tried));
+        tried.add(index);
+        assertNull(AutomaticIndex.nextIndexMagnet(source, tried));
     }
 
     @Test public void mixedBundleKeepsPayloadBeforeFullIndex() throws Exception {

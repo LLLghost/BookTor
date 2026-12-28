@@ -265,16 +265,21 @@ final class AutomaticIndex {
     }
 
     synchronized String foregroundStatus() {
+        List<String> details = new ArrayList<>();
         for (Active task : active.values()) {
-            if (!task.suspended && current(task.job)) return task.phase.get();
+            if (task.suspended || !current(task.job)) continue;
+            SourceRegistry.Source source = registry.find(task.job.id);
+            if (source != null) details.add(source.name + " · " + task.phase.get());
         }
+        if (!details.isEmpty()) return String.join("\n", details);
         Job next = null;
         for (Job job : pending(Long.MAX_VALUE)) {
             if (next == null || job.due < next.due) next = job;
         }
         if (next == null) return UiLanguage.text(R.string.index_service_preparing);
         String detail = status(next.id);
-        return detail == null ? Phrase.QUEUED.text() : detail;
+        SourceRegistry.Source source = registry.find(next.id);
+        return (source == null ? "" : source.name + " · ") + (detail == null ? Phrase.QUEUED.text() : detail);
     }
 
     synchronized void resume() {
@@ -741,19 +746,21 @@ final class AutomaticIndex {
     }
 
     static String nextIndexMagnet(SourceRegistry.Source source, Set<String> tried) {
+        // A named index may precede the payload in a text file. Keep the payload
+        // primary, but skip individual archive updates once a base is present.
+        String index = null;
         for (String magnet : source.magnets) {
             if (tried.contains(magnet)) continue;
-            if (!source.parts.isEmpty()) {
-                List<TorrentCollectionImport.Source> parsed = TorrentCollectionImport.parseMagnets(magnet, "", "");
-                if (!parsed.isEmpty()) {
-                    String name = basename(parsed.get(0).title);
-                    // Known update archive links provide book payload, not a separate INPX.
-                    if (name.matches("(?:fb2|usr)-[0-9]+-[0-9]+\\.(?:zip|rar)")) continue;
-                }
+            List<TorrentCollectionImport.Source> parsed = TorrentCollectionImport.parseMagnets(magnet, "", "");
+            if (parsed.isEmpty()) continue;
+            String name = basename(parsed.get(0).title);
+            if (name.endsWith(".inpx")) {
+                if (index == null) index = magnet;
+            } else if (source.parts.isEmpty() || !name.matches("(?:fb2|usr)-[0-9]+-[0-9]+\\.(?:zip|rar)")) {
+                return magnet;
             }
-            return magnet;
         }
-        return null;
+        return index;
     }
 
     private boolean tryIndices(Job job, TorrentLibrary library, Set<String> attempted, Set<String> offlineSwarms)
@@ -828,19 +835,23 @@ final class AutomaticIndex {
                  OutputStream output = transfer.track(new FileOutputStream(raw))) {
                 index.copy(ranges, output);
             }
-            install(job, library, raw, job.selection.isEmpty() ? "torrent:" + index.token() : "manual");
+            install(job, library, raw, job.selection.isEmpty() ? "torrent:" + index.token() : "manual", !network);
         } finally {
             deleteTree(scratch);
         }
     }
 
     private void install(Job job, TorrentLibrary library, File index, String origin) throws IOException {
+        install(job, library, index, origin, false);
+    }
+
+    private void install(Job job, TorrentLibrary library, File index, String origin, boolean cached) throws IOException {
         if (!index.isFile() || index.length() <= 0 || index.length() > MAX_INDEX_BYTES) {
             throw new IndexFailure(Phrase.BAD_LOCAL_INPX);
         }
         ensureCurrent(job);
         String key = library.primary.meta.key;
-        update(job, Phrase.INDEXING::text);
+        update(job, cached ? () -> UiLanguage.text(R.string.index_rebuilding) : Phrase.INDEXING::text);
         long started = SystemClock.elapsedRealtime();
         CatalogStores.open(context, key).replaceCatalog(key, index, library.directBooks(), new Inpx.Progress() {
             private long last;
@@ -849,7 +860,11 @@ final class AutomaticIndex {
                 if (total != 0 && elapsed - last < 2000) return;
                 ensureCurrent(job);
                 last = elapsed;
-                AutomaticIndex.this.update(job, () -> importStatus(books, bytes, total, elapsed));
+                AutomaticIndex.this.update(job, () -> {
+                    String detail = importStatus(books, bytes, total, elapsed);
+                    return cached && total > 0 && elapsed < 30000
+                            ? UiLanguage.text(R.string.index_rebuilding) + " · " + detail : detail;
+                });
             }
         });
         recordOrigin(job, origin);
@@ -864,7 +879,10 @@ final class AutomaticIndex {
         double fraction = Math.min(1.0, (double) bytes / total);
         int percent = Math.min(99, (int) (100 * fraction));
         long seconds = Math.max(1, Math.round(elapsedMillis / 1000.0 * (1 / fraction - 1)));
-        return status + UiLanguage.text(R.string.index_read_eta, percent, seconds);
+        if (percent < 5) return status + UiLanguage.text(R.string.index_read_percent, percent);
+        String time = seconds < 60 ? UiLanguage.text(R.string.index_seconds, seconds)
+                : UiLanguage.text(R.string.index_minutes, (seconds + 59) / 60);
+        return status + UiLanguage.text(R.string.index_read_eta, percent, time);
     }
 
     private void installDirect(Job job, TorrentLibrary library, List<Inpx.Book> books) throws IOException {
@@ -1028,7 +1046,7 @@ final class AutomaticIndex {
         NoPeers() { super(Phrase.NO_PEERS); }
     }
 
-    private static String amount(long bytes) {
+    static String amount(long bytes) {
         return bytes >= 1024 * 1024 ? UiLanguage.text(R.string.index_mebibytes, bytes / 1048576.0)
                 : UiLanguage.text(R.string.index_kibibytes, (bytes + 1023) / 1024);
     }

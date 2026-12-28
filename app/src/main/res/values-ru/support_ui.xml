@@ -62,8 +62,10 @@
     <string name="index_mebibytes">%1$.1f МиБ</string>
     <string name="index_kibibytes">%1$d КиБ</string>
     <string name="index_count_rate">Книг: %1$,d · %2$,d/с</string>
-    <string name="index_read_eta">\u0020· прочитано %1$d%% · ещё ~%2$d с</string>
+    <string name="index_read_eta">\u0020· прочитано %1$d%% · ещё ~%2$s</string>
     <string name="index_finishing">Книг: %1$,d · Создаю индексы поиска…</string>
     <string name="rating_score_link">★ %1$s ↗</string>
     <string name="rating_source_votes">%1$s · %2$s</string>
+    <string name="index_read_percent">\u0020· прочитано %1$d%%</string>
+    <string name="index_rebuilding">Создаю каталог из кэша</string>
 </resources>

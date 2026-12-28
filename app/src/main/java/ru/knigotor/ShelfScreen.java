@@ -330,7 +330,7 @@ final class ShelfScreen {
         poster.setBackground(rounded(appearance.soft, 12, appearance.surfaceOutline));
         poster.setClipToOutline(true);
         poster.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        CoverPlaceholder placeholder = new CoverPlaceholder(entry.audio());
+        View placeholder = fallbackCover(entry);
         poster.addView(placeholder, new FrameLayout.LayoutParams(-1, -1));
         ImageView cover = new ImageView(activity);
         cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -496,9 +496,10 @@ final class ShelfScreen {
         String title() {
             ShelfFiles.Item first = tracks.get(0);
             if (!first.groupTitle.isEmpty()) return first.groupTitle;
-            String extension = BookMedia.extension(first.name);
+            String name = SavedNames.normalized(first.name);
+            String extension = BookMedia.extension(name);
             if (!extension.isEmpty() && BookMedia.mime(extension).equals(first.mime)) {
-                String stem = first.name.substring(0, first.name.length() - extension.length() - 1).trim();
+                String stem = name.substring(0, name.length() - extension.length() - 1).trim();
                 if (!stem.isEmpty()) return stem;
             }
             return first.displayName();
@@ -513,7 +514,7 @@ final class ShelfScreen {
     }
 
     private static String formatName(ShelfFiles.Item item) {
-        String extension = BookMedia.extension(item.name);
+        String extension = BookMedia.extension(SavedNames.normalized(item.name));
         if (!extension.isEmpty() && BookMedia.mime(extension).equals(item.mime)) {
             return extension.toUpperCase(Locale.ROOT);
         }
@@ -545,6 +546,32 @@ final class ShelfScreen {
             int height = Math.round(width / 0.77f);
             super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY));
         }
+    }
+
+    private View fallbackCover(Entry entry) {
+        LinearLayout page = new LinearLayout(activity);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setGravity(Gravity.CENTER_VERTICAL);
+        page.setPadding(dp(11), dp(9), dp(11), dp(9));
+        page.addView(new CoverPlaceholder(entry.audio()), new LinearLayout.LayoutParams(dp(26), dp(26)));
+        ShelfFiles.Item item = entry.tracks.get(0);
+        String display = item.coverTitle.isEmpty() || entry.audio() ? entry.title() : item.coverTitle;
+        TextView title = text(display, 16, appearance.ink, false);
+        title.setTypeface(Appearance.serif());
+        title.setAutoSizeTextTypeUniformWithConfiguration(13, 17, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        title.setMaxLines(2);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        title.setPadding(0, dp(7), 0, 0);
+        page.addView(title);
+        String byline = item.author;
+        if (!byline.isEmpty()) {
+            TextView author = text(byline, 12, appearance.muted, false);
+            author.setMaxLines(3);
+            author.setEllipsize(TextUtils.TruncateAt.END);
+            author.setPadding(0, dp(5), 0, 0);
+            page.addView(author);
+        }
+        return page;
     }
 
     private final class CoverPlaceholder extends View {

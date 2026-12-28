@@ -238,7 +238,12 @@ final class BookTransfers {
                 (piece, received, size, peers) -> {
                     TorrentRanges.checkInterrupted();
                     task.checkDownloadProgress(meta.key, piece, received);
-                    task.transfer(label + text(R.string.main_downloading));
+                    if (received > 0 && size > 0) {
+                        task.transfer(text(R.string.main_transfer_block, AutomaticIndex.amount(received),
+                                AutomaticIndex.amount(size)));
+                    } else {
+                        task.transfer(label + (peers > 0 ? text(R.string.index_peers, peers) : text(R.string.index_find_peers)));
+                    }
                 }, allowNetwork);
     }
 

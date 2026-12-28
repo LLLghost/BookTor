@@ -58,7 +58,6 @@
     <string name="main_preparing_the_catalog">Подготовка каталога</string>
     <string name="main_close">Закрыть</string>
     <string name="main_zip_torrent_file_or_magnet_list">Архив ZIP, .torrent или список magnet</string>
-    <string name="main_choose_file">Выбрать файл</string>
     <string name="main_magnet_link">Magnet-ссылка</string>
     <string name="main_paste_link">Вставить ссылку</string>
     <string name="main_opds_catalog">Каталог OPDS</string>
@@ -92,7 +91,7 @@
     <string name="main_add_opds_catalog">Добавить OPDS</string>
     <string name="main_add">Добавить</string>
     <string name="main_connect">Подключить</string>
-    <string name="main_paste_a_single_magnet_link">Вставь одну magnet-ссылку.</string>
+    <string name="main_paste_a_single_magnet_link">Вставь одну ссылку, начинающуюся с magnet:?</string>
     <string name="main_adding_source">Подключаю источник…</string>
     <string name="main_source_added">Источник добавлен.</string>
     <string name="main_torrent">"Раздача "</string>
@@ -100,13 +99,13 @@
     <string name="main_fetching_the_file_list_from_peers">Получаю список файлов от пиров…</string>
     <string name="main_could_not_read_the_torrent_metadata">Не удалось прочитать полученные метаданные.</string>
     <string name="main_torrent_file_list_received">Файлы раздачи получены.</string>
-    <string name="main_updating_libraries">"Обновление библиотек · "</string>
+    <string name="main_updating_libraries">Ход импорта · готово %1$d из %2$d   ›</string>
     <string name="main_sources_with_errors">"Источники с ошибками · "</string>
     <string name="main_books_by">"Книги автора: "</string>
     <string name="main_books_from_your_sources">Книги из твоих источников</string>
     <string name="main_search_this_author_s_books">Поиск по книгам автора</string>
-    <string name="main_title_author_or_series">Название, автор или серия</string>
-    <string name="main_1_source">1 источник</string>
+    <string name="main_title_author_or_series">Книга, автор, серия</string>
+    <string name="main_1_source">Источники •</string>
     <string name="main_choose_sources_all_libraries_selected">Выбрать источники. Все библиотеки</string>
     <string name="main_choose_sources_selected">"Выбрать источники. Сейчас: "</string>
     <string name="main_format_115">"Формат: "</string>
@@ -177,7 +176,6 @@
     <string name="main_epub_e_book">EPUB · электронная книга</string>
     <string name="main_txt_plain_text">TXT · обычный текст</string>
     <string name="main_reading_fb2">Читаю FB2…</string>
-    <string name="main_downloading">" · загрузка…"</string>
     <string name="main_saving_fb2">Сохраняю FB2…</string>
     <string name="main_converting_to">"Конвертирую в "</string>
     <string name="main_saved_to_downloads">"Сохранено в «Загрузки / Книготор» · "</string>
@@ -216,4 +214,11 @@
     <string name="main_part_number">Часть %1$d из %2$d · %3$s</string>
     <string name="main_index_queued">Индекс добавлен в очередь</string>
     <string name="main_pick_file_again">Нет доступа к файлу. Нажмите «+» и выберите его заново в системном окне.</string>
+    <string name="main_index_active">Идёт индексация</string>
+    <string name="main_archive_hint">Выбери ZIP с торрентами или списком ссылок</string>
+    <string name="main_original_format">Оригинал</string>
+    <string name="main_converted_format">Из FB2</string>
+    <string name="main_duplicate_title">Книга уже на полке</string>
+    <string name="main_save_copy">Сохранить копию</string>
+    <string name="main_transfer_block">Блок %1$s из %2$s</string>
 </resources>

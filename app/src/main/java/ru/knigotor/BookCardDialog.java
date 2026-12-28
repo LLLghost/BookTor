@@ -76,6 +76,8 @@ final class BookCardDialog {
         final String label;
         final String extension;
         final long bytes;
+        final String detail;
+        final java.util.function.Supplier<Runnable> saved;
         final Runnable action;
 
         DownloadChoice(String label, Runnable action) {
@@ -83,6 +85,13 @@ final class BookCardDialog {
         }
 
         DownloadChoice(String label, String extension, long bytes, Runnable action) {
+            this(label, extension, bytes, "", () -> null, action);
+        }
+
+        DownloadChoice(String label, String extension, long bytes, String detail,
+                       java.util.function.Supplier<Runnable> saved, Runnable action) {
+            this.saved = saved;
+            this.detail = detail;
             this.label = label;
             this.extension = extension == null ? "" : extension;
             this.bytes = bytes;
@@ -792,10 +801,14 @@ final class BookCardDialog {
             coverTitle = title;
             coverIsbn = isbn;
             if (coverRequest != null) coverRequest.cancel();
-            cover.setImageDrawable(null);
+            cover.setImageResource(R.drawable.ic_nav_shelf);
+            cover.setColorFilter(appearance.heroMuted);
+            cover.setPadding(dp(22), dp(36), dp(22), dp(36));
             int request = ++coverGeneration;
             coverRequest = BookCovers.get(activity).loadBook(book, isbn, null, bitmap -> {
                 if (active != this || request != coverGeneration || bitmap == null) return;
+                cover.clearColorFilter();
+                cover.setPadding(0, 0, 0, 0);
                 cover.setImageBitmap(bitmap);
                 coverChanged.run();
             });
@@ -977,7 +990,9 @@ final class BookCardDialog {
                 LinearLayout copy = column();
                 String format = choice.displayFormat();
                 copy.addView(label(format.isEmpty() ? choice.label : format, 15, appearance.ink, true));
-                if (choice.bytes > 0) add(copy, label(sizeLabel(choice.bytes), 13, appearance.muted, false), 2);
+                String detail = choice.detail;
+                if (choice.bytes > 0) detail = sizeLabel(choice.bytes) + (detail.isEmpty() ? "" : " · " + detail);
+                if (!detail.isEmpty()) add(copy, label(detail, 13, appearance.muted, false), 2);
                 line.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
                 line.addView(marker("↓", 21, appearance.accent));
                 action(line, 8, () -> choose(choice));
@@ -987,8 +1002,21 @@ final class BookCardDialog {
 
         private void choose(DownloadChoice choice) {
             if (active != this) return;
-            close();
-            choice.action.run();
+            Runnable open = choice.saved.get();
+            if (open == null) {
+                close();
+                choice.action.run();
+                return;
+            }
+            new AlertDialog.Builder(activity)
+                    .setTitle(text(R.string.main_duplicate_title) + " · " + choice.displayFormat())
+                    .setItems(new String[]{text(R.string.main_open_214), text(R.string.main_save_copy)}, (dialog, index) -> {
+                        if (active != this) return;
+                        close();
+                        if (index == 0) open.run();
+                        else choice.action.run();
+                    })
+                    .setNegativeButton(text(R.string.main_cancel), null).show();
         }
 
         private boolean hasSeries() {
@@ -1599,7 +1627,7 @@ final class BookCardDialog {
         return text(R.string.book_series_books);
     }
 
-    private static String cleanSeries(String title) {
+    static String cleanSeries(String title) {
         return SERIES_NOTE.matcher(title).replaceFirst("").trim();
     }
 

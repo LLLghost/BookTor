@@ -635,11 +635,11 @@ public final class OpdsActivity extends Activity {
     @android.annotation.TargetApi(29)
     private Uri publishDownload(String name, String mime, Writer writer) throws IOException {
         ContentValues values = new ContentValues();
-        values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
         values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
         values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Книготор");
         values.put(MediaStore.MediaColumns.IS_PENDING, 1);
         Uri collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+        String requested = SavedNames.prepare(getContentResolver(), collection, values, name);
         Uri uri = getContentResolver().insert(collection, values);
         if (uri == null) throw new LoadError(UiLanguage.text(R.string.opds_downloads_creation_failed));
         boolean published = false;
@@ -649,13 +649,13 @@ public final class OpdsActivity extends Activity {
                 writer.write(output);
             }
             checkInterrupted();
-            SavedNames.adjustPending(getContentResolver(), uri, name);
             ContentValues ready = new ContentValues();
             ready.put(MediaStore.MediaColumns.IS_PENDING, 0);
             if (getContentResolver().update(uri, ready, null, null) != 1) {
                 throw new LoadError(UiLanguage.text(R.string.opds_save_not_confirmed));
             }
             published = true;
+            SavedNames.adjustSuffix(getContentResolver(), uri, requested);
             return uri;
         } finally {
             if (!published) {

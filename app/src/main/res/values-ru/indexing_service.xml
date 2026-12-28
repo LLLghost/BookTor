@@ -2,7 +2,7 @@
 <resources>
     <string name="index_service_channel">Индексация каталогов</string>
     <string name="index_service_channel_description">Ход подготовки книжных каталогов</string>
-    <string name="index_service_title">Книготор индексирует каталоги</string>
+    <string name="index_service_title">Booktor индексирует каталоги</string>
     <string name="index_service_preparing">Подготовка каталогов…</string>
     <string name="index_service_pause">Приостановить индексацию</string>
 </resources>
